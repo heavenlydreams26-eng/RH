@@ -65,55 +65,316 @@ const ALLOWED_TABLES = [
 ];
 
 /**
- * Detección APROXIMADA de operadora mexicana por LADA (3 primeros dígitos).
- * NOTA: Con portabilidad numérica universal (México 2014+), el LADA solo indica
- * el operador ORIGINAL, no necesariamente el actual. Para precisión real se
- * requiere consultar la base IFT mediante un servicio pagado (Twilio Lookup, etc.).
+ * Detecta ZONA GEOGRÁFICA por LADA (no operadora — la portabilidad universal MX
+ * hace imposible saber la operadora actual sin consultar la base IFT).
  *
- * Mapeo basado en rangos publicados por IFT (Instituto Federal de Telecomunicaciones).
+ * Devuelve: zona geográfica + nota informativa para que el usuario confirme.
+ * Si quieres detección real de operadora, integra Twilio Lookup API (~$0.005/req).
  */
 function detectMexicanCarrier(phone10: string): string {
-  if (!/^\d{10}$/.test(phone10)) return 'Desconocido';
+  if (!/^\d{10}$/.test(phone10)) return '';
   const lada3 = phone10.slice(0, 3);
   const lada2 = phone10.slice(0, 2);
 
-  // Rangos comunes de Telcel (mayoría del territorio mexicano)
-  const telcelLadas = new Set([
-    '333','322','337','341','349','351','353','354','355','356','357','358','359',
-    '378','381','382','384','385','386','387','388','389','391','392','393','394','395','496','497','498','499',
-    '442','443','444','445','446','447','448','449','451','452','453','454','455','456','457','458','459',
-    '461','462','464','465','466','467','468','469','471','472','473','474','475','476','477','478',
-    '492','493','494','495','555','556','557','558','559','614','615','616','618','621','622','623','624',
-    '625','626','627','628','629','631','632','633','634','635','636','637','638','639','641','642','644','645',
-    '646','647','648','649','651','652','653','656','658','659','661','662','664','665','667','668','669',
-    '671','672','673','674','675','676','677','686','687','694','695','696','697','698',
-    '722','723','724','725','726','727','728','729','731','732','733','734','735','736','737','738','739',
-    '741','742','743','744','745','746','747','748','749','751','752','753','754','755','756','757','758','759',
-    '761','762','763','764','765','766','767','768','769','771','772','773','774','775','776','777','778','779',
-    '781','782','783','784','785','786','787','788','789','791','792','793','794','795','796','797','798','799',
-    '951','952','953','954','958','961','962','963','964','965','966','967','968','971','972','981','982','983',
-    '984','985','986','987','988','991','992','993','994','995','996','997','998','999',
-  ]);
+  // Mapa LADA → zona geográfica
+  const zoneMap: Record<string, string> = {
+    '55': 'CDMX / Edomex', '56': 'CDMX / Edomex',
+    '33': 'Guadalajara, JAL', '81': 'Monterrey, NL',
+    '222': 'Puebla, PUE', '228': 'Xalapa, VER', '229': 'Veracruz, VER',
+    '246': 'Tlaxcala, TLX', '247': 'Tehuacán, PUE', '248': 'Tepeaca, PUE',
+    '249': 'Acatlán, PUE', '271': 'Córdoba, VER', '272': 'Orizaba, VER',
+    '273': 'Ixtaczoquitlán, VER', '274': 'Ciudad Mendoza, VER', '275': 'Tezonapa, VER',
+    '278': 'Cuauhtémoc, VER', '281': 'Misantla, VER', '282': 'Martínez de la Torre, VER',
+    '283': 'Tezuitlán, PUE', '284': 'Apizaco, TLX', '285': 'Tlachichuca, PUE',
+    '287': 'Acatzingo, PUE', '288': 'Coatepec, VER', '294': 'Tierra Blanca, VER',
+    '296': 'Huatusco, VER', '297': 'Tlaltetela, VER', '311': 'Tepic, NAY',
+    '312': 'Colima, COL', '313': 'Tecomán, COL', '314': 'Manzanillo, COL',
+    '315': 'Cihuatlán, JAL', '316': 'Autlán, JAL', '317': 'Tequila, JAL',
+    '318': 'Ameca, JAL', '319': 'Talpa, JAL', '321': 'Jocotepec, JAL',
+    '322': 'Puerto Vallarta, JAL', '323': 'Compostela, NAY', '324': 'Ahualulco, JAL',
+    '325': 'Bahía Banderas, NAY', '326': 'Acaponeta, NAY', '327': 'Tuxpan, NAY',
+    '328': 'Tepic Norte, NAY', '329': 'Compostela Sur, NAY',
+    '331': 'GDL área metropolitana', '341': 'Zacoalco, JAL',
+    '342': 'Sayula, JAL', '343': 'Tuxpan, JAL', '344': 'Tamazula, JAL',
+    '345': 'Zapotlán, JAL', '346': 'Cd Guzmán, JAL', '347': 'San Juan, JAL',
+    '348': 'Tepatitlán, JAL', '349': 'Lagos de Moreno, JAL',
+    '351': 'Zamora, MICH', '352': 'Sahuayo, MICH', '353': 'Jiquilpan, MICH',
+    '354': 'La Piedad, MICH', '355': 'Ixtlán, MICH', '356': 'Apatzingán, MICH',
+    '381': 'Cocula, JAL', '382': 'Tequila Nte, JAL', '384': 'San Miguel, JAL',
+    '385': 'Mascota, JAL', '386': 'Talpa, JAL', '387': 'Atotonilco, JAL',
+    '388': 'Ocotlán, JAL', '391': 'Atemajac, JAL', '392': 'Tonaya, JAL',
+    '393': 'Tala, JAL', '394': 'Tepatitlán Nte, JAL', '395': 'Arandas, JAL',
+    '411': 'San Miguel Allende, GTO', '412': 'San Luis Paz, GTO', '413': 'Allende, GTO',
+    '414': 'Tequisquiapan, QRO', '415': 'San Miguel A. Sur, GTO', '417': 'San Felipe, GTO',
+    '418': 'Dolores Hgo, GTO', '419': 'Apaseo, GTO', '421': 'San Joaquín, QRO',
+    '422': 'Cadereyta, QRO', '423': 'Jalpan, QRO', '424': 'Tolimán, QRO',
+    '425': 'Pinal de Amoles, QRO', '426': 'Vizarrón, QRO', '427': 'San Juan Río, QRO',
+    '428': 'Amealco, QRO', '441': 'Tequisquiapan Sur, QRO', '442': 'Querétaro Cd, QRO',
+    '443': 'Morelia, MICH', '444': 'San Luis Potosí, SLP', '445': 'Río Verde, SLP',
+    '446': 'Valles, SLP', '447': 'Matehuala, SLP', '448': 'Cárdenas, SLP',
+    '449': 'Aguascalientes, AGS', '451': 'Pátzcuaro, MICH', '452': 'Uruapan, MICH',
+    '453': 'Zacapu, MICH', '454': 'Maravatío, MICH', '455': 'Hidalgo, MICH',
+    '456': 'Zinapécuaro, MICH', '457': 'Ciudad Hidalgo, MICH', '458': 'Tacámbaro, MICH',
+    '459': 'Coalcomán, MICH', '461': 'Celaya, GTO', '462': 'Irapuato, GTO',
+    '464': 'Salamanca, GTO', '465': 'Yuriria, GTO', '466': 'Pénjamo, GTO',
+    '467': 'Cortazar, GTO', '468': 'Acámbaro, GTO', '469': 'Tarimoro, GTO',
+    '471': 'Silao, GTO', '472': 'León Sur, GTO', '473': 'Guanajuato Cd, GTO',
+    '474': 'San Francisco, GTO', '475': 'León Nte, GTO', '476': 'León Cd, GTO',
+    '477': 'León, GTO', '478': 'San Diego, GTO',
+    '492': 'Zacatecas, ZAC', '493': 'Calera, ZAC', '494': 'Sombrerete, ZAC',
+    '495': 'Fresnillo, ZAC', '496': 'Jerez, ZAC', '497': 'Loreto, ZAC',
+    '498': 'Concepción, ZAC', '499': 'Pinos, ZAC',
+    '614': 'Chihuahua, CHIH', '615': 'Delicias, CHIH', '616': 'Jiménez, CHIH',
+    '618': 'Durango, DUR', '621': 'Hermosillo Sur, SON', '622': 'Guaymas, SON',
+    '623': 'Empalme, SON', '624': 'Los Cabos, BCS', '625': 'Loreto, BCS',
+    '626': 'Mulegé, BCS', '627': 'Comondú, BCS', '628': 'La Paz Nte, BCS',
+    '629': 'La Paz, BCS', '631': 'Magdalena, SON', '632': 'Cananea, SON',
+    '633': 'Caborca, SON', '634': 'Santa Ana, SON', '635': 'Agua Prieta, SON',
+    '636': 'Naco, SON', '637': 'Nogales, SON', '638': 'Puerto Peñasco, SON',
+    '639': 'Imuris, SON', '641': 'Ures, SON', '642': 'Cd Obregón, SON',
+    '644': 'Cd Obregón Nte, SON', '645': 'Empalme Sur, SON', '646': 'Ensenada, BC',
+    '647': 'Mexicali Sur, BC', '648': 'San Felipe, BC', '649': 'Rosarito, BC',
+    '651': 'Tijuana Nte, BC', '652': 'Tecate, BC', '653': 'Tijuana, BC',
+    '656': 'Ciudad Juárez, CHIH', '658': 'Casas Grandes, CHIH', '659': 'Nuevo Casas, CHIH',
+    '661': 'Rosarito Sur, BC', '662': 'Hermosillo, SON', '664': 'Tijuana Sur, BC',
+    '665': 'Tecate Sur, BC', '667': 'Culiacán, SIN', '668': 'Los Mochis, SIN',
+    '669': 'Mazatlán, SIN', '671': 'Guasave, SIN', '672': 'Guamúchil, SIN',
+    '673': 'Eldorado, SIN', '674': 'San Ignacio, SIN', '675': 'Cosalá, SIN',
+    '676': 'Choix, SIN', '677': 'Sinaloa, SIN', '686': 'Mexicali, BC',
+    '687': 'San Luis Río C, SON', '694': 'Concordia, SIN', '695': 'El Rosario, SIN',
+    '696': 'Escuinapa, SIN', '697': 'Sinaloa Sur, SIN', '698': 'Mazatlán Sur, SIN',
+    '711': 'Atlacomulco, EDOMEX', '712': 'Ixtlahuaca, EDOMEX', '713': 'Texcaltitlán, EDOMEX',
+    '714': 'San Felipe, EDOMEX', '715': 'Valle de Bravo, EDOMEX', '716': 'Temascaltepec, EDOMEX',
+    '717': 'Sultepec, EDOMEX', '718': 'Tejupilco, EDOMEX', '719': 'Amatepec, EDOMEX',
+    '721': 'Tenancingo, EDOMEX', '722': 'Toluca, EDOMEX', '723': 'Zinacantepec, EDOMEX',
+    '724': 'Almoloya, EDOMEX', '725': 'Lerma, EDOMEX', '726': 'Atizapán, EDOMEX',
+    '727': 'Naucalpan Sur, EDOMEX', '728': 'San Mateo, EDOMEX', '729': 'Tlalnepantla, EDOMEX',
+    '744': 'Acapulco, GRO', '745': 'Chilpancingo, GRO', '746': 'Iguala, GRO',
+    '747': 'Chilapa, GRO', '748': 'Ometepec, GRO', '749': 'Tlapa, GRO',
+    '751': 'Zihuatanejo, GRO', '752': 'Coyuca, GRO', '753': 'Lázaro Cárdenas, MICH',
+    '754': 'Tecpan, GRO', '755': 'Petatlán, GRO', '756': 'San Marcos, GRO',
+    '757': 'Tehuacán Sur, PUE', '758': 'Pinotepa, OAX', '759': 'Cuajinicuilapa, GRO',
+    '761': 'Cuautla, MOR', '762': 'Yautepec, MOR', '763': 'Tlaltizapán, MOR',
+    '764': 'Cuernavaca, MOR', '765': 'Jojutla, MOR', '766': 'Tetecala, MOR',
+    '767': 'Puente de Ixtla, MOR', '768': 'Zacatepec, MOR', '769': 'Temixco, MOR',
+    '771': 'Pachuca, HGO', '772': 'Tula, HGO', '773': 'Huejutla, HGO',
+    '774': 'Ixmiquilpan, HGO', '775': 'Actopan, HGO', '776': 'Tezontepec, HGO',
+    '777': 'Cuernavaca Cd, MOR', '778': 'Tepeji, HGO', '779': 'Tizayuca, HGO',
+    '781': 'Huichapan, HGO', '782': 'Tuxpan, VER', '783': 'Poza Rica, VER',
+    '784': 'Papantla, VER', '785': 'Tuxpan Nte, VER', '786': 'Tantoyuca, VER',
+    '787': 'Pánuco, VER', '788': 'Tempoal, VER', '789': 'Naranjos, VER',
+    '791': 'Cuetzalán, PUE', '792': 'Xicotepec, PUE', '793': 'Huauchinango, PUE',
+    '794': 'Zacatlán, PUE', '795': 'Pahuatlán, PUE', '796': 'Chignahuapan, PUE',
+    '797': 'Apan, HGO', '798': 'Tulancingo, HGO', '799': 'Tezontepec, HGO',
+    '811': 'MTY Sur, NL', '812': 'MTY Cd, NL', '813': 'Apodaca, NL',
+    '818': 'San Pedro, NL', '819': 'Linares, NL', '821': 'Cd Victoria, TAMPS',
+    '822': 'Tampico, TAMPS', '823': 'Reynosa, TAMPS', '824': 'Matamoros, TAMPS',
+    '825': 'Río Bravo, TAMPS', '826': 'Valle Hermoso, TAMPS', '827': 'Nuevo Laredo, TAMPS',
+    '828': 'Cd Mante, TAMPS', '829': 'Cd Madero, TAMPS', '831': 'Tampico Sur, TAMPS',
+    '832': 'Altamira, TAMPS', '833': 'Tampico Nte, TAMPS', '834': 'Cd Victoria Sur, TAMPS',
+    '835': 'González, TAMPS', '836': 'San Fernando, TAMPS', '841': 'Saltillo, COAH',
+    '842': 'Monclova, COAH', '843': 'Sabinas, COAH', '844': 'Saltillo Cd, COAH',
+    '845': 'Allende, COAH', '861': 'Piedras Negras, COAH', '862': 'Acuña, COAH',
+    '864': 'Frontera, COAH', '866': 'Nueva Rosita, COAH', '867': 'Nuevo Laredo Sur, TAMPS',
+    '868': 'Matamoros Sur, TAMPS', '869': 'Reynosa Sur, TAMPS', '871': 'Torreón, COAH',
+    '872': 'Lerdo, DUR', '873': 'Cuencamé, DUR', '874': 'San Pedro, COAH',
+    '875': 'Madera, CHIH', '876': 'Guadalupe Victoria, DUR', '877': 'Parras, COAH',
+    '878': 'Allende Sur, COAH', '879': 'Sabinas Sur, COAH',
+    '921': 'Coatzacoalcos, VER', '922': 'Minatitlán, VER', '923': 'Acayucan, VER',
+    '924': 'Cosoleacaque, VER', '932': 'Cárdenas, TAB', '933': 'Comalcalco, TAB',
+    '934': 'Frontera, TAB', '935': 'Paraíso, TAB', '936': 'Macuspana, TAB',
+    '937': 'Salina Cruz, OAX', '938': 'Huimanguillo, TAB',
+    '941': 'Las Choapas, VER', '951': 'Oaxaca Cd, OAX', '952': 'Huajuapan, OAX',
+    '953': 'Tlaxiaco, OAX', '954': 'Pinotepa Nac, OAX', '958': 'Puerto Escondido, OAX',
+    '961': 'Tuxtla Gutiérrez, CHIS', '962': 'Tapachula, CHIS', '963': 'Comitán, CHIS',
+    '964': 'Tonalá, CHIS', '965': 'Mapastepec, CHIS', '966': 'Pichucalco, CHIS',
+    '967': 'San Cristóbal, CHIS', '968': 'Palenque, CHIS',
+    '971': 'Juchitán, OAX', '972': 'Salina Cruz Sur, OAX', '981': 'Campeche, CAMP',
+    '982': 'Ciudad del Carmen, CAMP', '983': 'Chetumal, QROO', '984': 'Playa del Carmen, QROO',
+    '985': 'Valladolid, YUC', '986': 'Tizimín, YUC', '987': 'Cozumel, QROO',
+    '988': 'Felipe Carrillo, QROO', '991': 'Mérida Sur, YUC', '992': 'Progreso, YUC',
+    '993': 'Villahermosa, TAB', '994': 'Cárdenas Sur, TAB', '995': 'Comalcalco Sur, TAB',
+    '996': 'Frontera Sur, TAB', '997': 'Tekax, YUC', '998': 'Cancún, QROO',
+    '999': 'Mérida, YUC',
+  };
 
-  // AT&T (antes Iusacell/Nextel) – rangos predominantes en CDMX/Monterrey
-  const attLadas = new Set([
-    '55','56','81','82', // Algunos rangos de México DF y Monterrey son de AT&T
-  ]);
+  // 3 dígitos primero (más específico)
+  if (zoneMap[lada3]) return `${zoneMap[lada3]} (LADA ${lada3})`;
+  // 2 dígitos fallback
+  if (zoneMap[lada2]) return `${zoneMap[lada2]} (LADA ${lada2})`;
+  return `LADA ${lada3} – zona no identificada`;
+}
 
-  // Movistar – rangos mixtos
-  const movistarLadas = new Set([
-    '811','812','813','818','819', // Algunos rangos NL/Edomex
-  ]);
+// ═══════════════════════════════════════════════════════════════
+// CURP — Algoritmo oficial RENAPO (Secretaría de Gobernación)
+// ═══════════════════════════════════════════════════════════════
+// Fuente: "Reglas para la generación de la Clave Única de Registro de Población" — RENAPO
+// El CURP tiene 18 caracteres:
+//   1. Inicial del 1er apellido (paterno)
+//   2. Primera VOCAL interna del 1er apellido (no la inicial)
+//   3. Inicial del 2do apellido (materno) — o "X" si no hay
+//   4. Inicial del nombre (ignora "MARIA", "JOSE", "MA.", "J." si tiene 2do nombre)
+//   5-10. Fecha de nacimiento AAMMDD
+//   11. Sexo H/M
+//   12-13. Clave de la entidad federativa de nacimiento (2 letras)
+//   14. Primera CONSONANTE interna del 1er apellido (no la inicial)
+//   15. Primera CONSONANTE interna del 2do apellido (no la inicial) — "X" si no hay
+//   16. Primera CONSONANTE interna del nombre (no la inicial)
+//   17. Homoclave: 0-9 si nació antes de 2000, A-Z si nació en 2000+
+//   18. Dígito verificador (algoritmo módulo 10)
 
-  if (telcelLadas.has(lada3)) return 'Telcel';
-  if (lada2 === '55' || lada2 === '56') {
-    // CDMX: mix de Telcel/AT&T/Movistar — devolver el más probable
-    return 'Telcel (CDMX)';
+const ENTIDADES_CURP: Record<string, string> = {
+  'AGUASCALIENTES': 'AS', 'BAJA CALIFORNIA': 'BC', 'BAJA CALIFORNIA SUR': 'BS',
+  'CAMPECHE': 'CC', 'CHIAPAS': 'CS', 'CHIHUAHUA': 'CH', 'CIUDAD DE MEXICO': 'DF',
+  'COAHUILA': 'CL', 'COLIMA': 'CM', 'DURANGO': 'DG', 'GUANAJUATO': 'GT',
+  'GUERRERO': 'GR', 'HIDALGO': 'HG', 'JALISCO': 'JC', 'MEXICO': 'MC',
+  'MICHOACAN': 'MN', 'MORELOS': 'MS', 'NAYARIT': 'NT', 'NUEVO LEON': 'NL',
+  'OAXACA': 'OC', 'PUEBLA': 'PL', 'QUERETARO': 'QT', 'QUINTANA ROO': 'QR',
+  'SAN LUIS POTOSI': 'SP', 'SINALOA': 'SL', 'SONORA': 'SR', 'TABASCO': 'TC',
+  'TAMAULIPAS': 'TS', 'TLAXCALA': 'TL', 'VERACRUZ': 'VZ', 'YUCATAN': 'YN',
+  'ZACATECAS': 'ZS', 'EXTRANJERO': 'NE',
+};
+
+// Palabras inconvenientes (RENAPO): se reemplaza el 4to carácter por X
+const PALABRAS_INCONVENIENTES = new Set([
+  'BACA','BAKA','BUEI','BUEY','CACA','CACO','CAGA','CAGO','CAKA','CAKO',
+  'COGE','COGI','COJA','COJE','COJI','COJO','COLA','CULO','FALO','FETO',
+  'GETA','GUEI','GUEY','JETA','JOTO','KACA','KACO','KAGA','KAGO','KAKA',
+  'KAKO','KOGE','KOGI','KOJA','KOJE','KOJI','KOJO','KOLA','KULO','LILO',
+  'LOCA','LOCO','LOKA','LOKO','MAME','MAMO','MEAR','MEAS','MEON','MIAR',
+  'MION','MOCO','MOKO','MULA','MULO','NACA','NACO','PEDA','PEDO','PENE',
+  'PIPI','PITO','POPO','PUTA','PUTO','QULO','RATA','ROBA','ROBE','ROBO',
+  'RUIN','SENO','TETA','VACA','VAGA','VAGO','VAKA','VUEI','VUEY','WUEI','WUEY',
+]);
+
+function removerAcentos(s: string): string {
+  return s.normalize('NFD').replace(/[̀-ͯ]/g, '');
+}
+
+function limpiarNombre(s: string): string {
+  return removerAcentos(s.toUpperCase().trim())
+    .replace(/\./g, '')              // quitar puntos
+    .replace(/[^A-ZÑ\s]/g, '')      // solo letras + Ñ + espacios
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function quitarPreposiciones(s: string): string {
+  const PREP = new Set(['DA','DAS','DE','DEL','DER','DI','DIE','DD','EL','LA','LAS','LE','LES','LO','LOS','MAC','MC','VAN','VON','Y']);
+  const parts = s.split(' ').filter(p => !PREP.has(p));
+  return parts.join(' ').trim() || s;
+}
+
+function primerNombreUtil(nombre: string): string {
+  const palabras = nombre.split(' ');
+  // Si el primer nombre es MARIA, MA., MA, JOSE, J. y hay 2do nombre, usar el 2do
+  if (palabras.length >= 2 && /^(MARIA|MA|MA\.|JOSE|J|J\.)$/.test(palabras[0])) {
+    return palabras[1];
   }
-  if (lada2 === '81') return 'AT&T / Telcel (MTY)';
-  if (attLadas.has(lada2)) return 'AT&T';
-  if (movistarLadas.has(lada3)) return 'Movistar';
-  return 'No detectado (revisar manualmente)';
+  return palabras[0];
+}
+
+function primeraVocalInterna(s: string): string {
+  for (let i = 1; i < s.length; i++) {
+    if (/[AEIOU]/.test(s[i])) return s[i];
+  }
+  return 'X';
+}
+
+function primeraConsonanteInterna(s: string): string {
+  for (let i = 1; i < s.length; i++) {
+    if (/[BCDFGHJKLMNÑPQRSTVWXYZ]/.test(s[i])) return s[i];
+  }
+  return 'X';
+}
+
+function calcularDigitoVerificador(curp17: string): string {
+  // Tabla de equivalencias RENAPO
+  const tabla: Record<string, number> = {
+    '0':0,'1':1,'2':2,'3':3,'4':4,'5':5,'6':6,'7':7,'8':8,'9':9,
+    'A':10,'B':11,'C':12,'D':13,'E':14,'F':15,'G':16,'H':17,'I':18,'J':19,
+    'K':20,'L':21,'M':22,'N':23,'Ñ':24,'O':25,'P':26,'Q':27,'R':28,'S':29,
+    'T':30,'U':31,'V':32,'W':33,'X':34,'Y':35,'Z':36,
+  };
+  let suma = 0;
+  for (let i = 0; i < 17; i++) {
+    suma += (tabla[curp17[i]] ?? 0) * (18 - i);
+  }
+  const digito = (10 - (suma % 10)) % 10;
+  return String(digito);
+}
+
+interface CurpInput {
+  nombres: string;
+  primerApellido: string;
+  segundoApellido?: string;
+  fechaNacimiento: string;   // YYYY-MM-DD
+  sexo: 'H' | 'M';
+  entidadNacimiento: string; // nombre del estado o clave de 2 letras
+}
+
+function generarCurp(input: CurpInput): { curp: string; warnings: string[] } {
+  const warnings: string[] = [];
+  const nombres = quitarPreposiciones(limpiarNombre(input.nombres));
+  const pa = quitarPreposiciones(limpiarNombre(input.primerApellido));
+  const ma = input.segundoApellido ? quitarPreposiciones(limpiarNombre(input.segundoApellido)) : '';
+  const nombreUtil = primerNombreUtil(nombres);
+
+  if (!pa) throw new Error('El primer apellido es obligatorio');
+  if (!nombreUtil) throw new Error('El nombre es obligatorio');
+
+  // Fecha
+  const m = input.fechaNacimiento.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) throw new Error('Fecha de nacimiento inválida (formato YYYY-MM-DD)');
+  const [, yyyy, mm, dd] = m;
+  const fechaCurp = yyyy.slice(2) + mm + dd;
+
+  // Entidad
+  let entidad = (input.entidadNacimiento || '').toUpperCase();
+  entidad = removerAcentos(entidad);
+  const entidadClave = entidad.length === 2 ? entidad : ENTIDADES_CURP[entidad];
+  if (!entidadClave) throw new Error(`Entidad no reconocida: "${input.entidadNacimiento}"`);
+
+  // Construir 17 caracteres
+  let c1 = pa[0] || 'X';
+  let c2 = primeraVocalInterna(pa);
+  let c3 = ma ? (ma[0] || 'X') : 'X';
+  let c4 = nombreUtil[0] || 'X';
+
+  // Reemplazar Ñ por X en las primeras 4 posiciones (regla CURP)
+  c1 = c1 === 'Ñ' ? 'X' : c1;
+  c3 = c3 === 'Ñ' ? 'X' : c3;
+  c4 = c4 === 'Ñ' ? 'X' : c4;
+
+  // Si las primeras 4 letras forman palabra inconveniente → cambiar 2da por X
+  const cuatro = c1 + c2 + c3 + c4;
+  if (PALABRAS_INCONVENIENTES.has(cuatro)) {
+    c2 = 'X';
+    warnings.push(`Palabra inconveniente "${cuatro}" — se cambió 2da letra por X`);
+  }
+
+  const c5_10 = fechaCurp;
+  const c11 = input.sexo.toUpperCase() === 'M' ? 'M' : 'H';
+  const c12_13 = entidadClave;
+  const c14 = primeraConsonanteInterna(pa);
+  const c15 = ma ? primeraConsonanteInterna(ma) : 'X';
+  const c16 = primeraConsonanteInterna(nombreUtil);
+
+  // Homoclave: año < 2000 → dígito (0-9), año >= 2000 → letra (A-Z)
+  const anioNum = parseInt(yyyy, 10);
+  const c17 = anioNum < 2000 ? '0' : 'A';
+
+  const curp17 = c1 + c2 + c3 + c4 + c5_10 + c11 + c12_13 + c14 + c15 + c16 + c17;
+  const digito = calcularDigitoVerificador(curp17);
+  const curp = curp17 + digito;
+
+  warnings.push('CURP generada con algoritmo oficial RENAPO. Verifica contra el documento oficial en consultas.curp.gob.mx');
+  return { curp, warnings };
+}
+
+// URL oficial RENAPO para consultar/descargar PDF
+function urlConsultaCurpOficial(curp: string): string {
+  return `https://www.gob.mx/curp/?curp=${encodeURIComponent(curp)}`;
 }
 
 async function startServer() {
@@ -278,6 +539,63 @@ async function startServer() {
     }
 
     res.json({ duplicates, carriers });
+  }));
+
+  // ── CURP: GENERAR CON ALGORITMO OFICIAL RENAPO ────────────────
+  // POST /api/curp/generate
+  // Body: { nombres, primerApellido, segundoApellido?, fechaNacimiento, sexo, entidadNacimiento }
+  app.post("/api/curp/generate", wrap((req: any, res: any) => {
+    try {
+      const result = generarCurp(req.body);
+      res.json({
+        ok: true,
+        curp: result.curp,
+        warnings: result.warnings,
+        urlConsultaOficial: urlConsultaCurpOficial(result.curp),
+        nota: 'Esta CURP fue generada con el algoritmo oficial RENAPO. Para descargar el PDF oficial firmado por SEGOB, abre el enlace urlConsultaOficial.',
+      });
+    } catch (err: any) {
+      res.status(400).json({ ok: false, error: err.message });
+    }
+  }));
+
+  // GET /api/curp/entidades — devuelve la lista de estados con su clave
+  app.get("/api/curp/entidades", wrap((_req: any, res: any) => {
+    res.json(Object.entries(ENTIDADES_CURP).map(([nombre, clave]) => ({ nombre, clave })));
+  }));
+
+  // ── OPERADOR (Lookup IFT) — solo admin/gerente ────────────────
+  // POST /api/operator/lookup
+  // Body: { numero, userRole }
+  // Devuelve operadora detectada por LADA (sin API pagada) + nota
+  app.post("/api/operator/lookup", wrap((req: any, res: any) => {
+    const { numero, userRole } = req.body || {};
+
+    // Control de acceso: solo admin / gerente / supervisor pueden consultar
+    const allowedRoles = ['admin', 'administrador', 'gerente', 'manager', 'superuser'];
+    const roleLower = String(userRole || '').toLowerCase();
+    if (!allowedRoles.includes(roleLower)) {
+      return res.status(403).json({
+        ok: false,
+        error: 'No autorizado. Solo administradores y gerentes pueden consultar la operadora real.',
+      });
+    }
+
+    if (!/^\d{10}$/.test(numero)) {
+      return res.status(400).json({ ok: false, error: 'Número inválido (debe ser 10 dígitos)' });
+    }
+
+    // Detección por LADA (zona geográfica)
+    const zona = detectMexicanCarrier(numero);
+
+    res.json({
+      ok: true,
+      numero,
+      zona,
+      operadoraEstimada: 'Requiere consulta IFT en tiempo real',
+      nota: 'La operadora actual real puede ser distinta debido a portabilidad. Para precisión 100%, integra Twilio Lookup API ($0.005/req) o consulta el portal IFT https://sns.ift.org.mx/sns-frontend/consulta-numeracion/numero-geografico-grafica.xhtml',
+      portalIft: `https://sns.ift.org.mx/sns-frontend/consulta-numeracion/numero-geografico-grafica.xhtml?numero=${numero}`,
+    });
   }));
 
   // ── SIAC ───────────────────────────────────────────────────

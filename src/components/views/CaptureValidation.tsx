@@ -5,7 +5,11 @@ import MyClientsView from './MyClientsView';
 import DirectValidationView from './DirectValidationView';
 import { CyberIcon, CyberColor } from '../ui/CyberIcon';
 
-export default function CaptureValidation() {
+interface CaptureValidationProps {
+  userRole?: string;
+}
+
+export default function CaptureValidation({ userRole }: CaptureValidationProps = {}) {
   const [activeView, setActiveView] = useState<'menu' | 'new_sale' | 'my_clients' | 'direct_validation'>('menu');
 
   const options: { id: number, actionId: string, title: string, description: string, icon: any, color: CyberColor, disabled?: boolean }[] = [
@@ -38,7 +42,7 @@ export default function CaptureValidation() {
   ];
 
   if (activeView === 'new_sale') {
-    return <NewSaleForm onBack={() => setActiveView('menu')} />;
+    return <NewSaleForm onBack={() => setActiveView('menu')} userRole={userRole} />;
   }
 
   if (activeView === 'my_clients') {

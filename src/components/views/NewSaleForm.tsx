@@ -6,6 +6,7 @@ import { cn, formatCurrency } from '../../lib/utils';
 import { AnimatedCheckbox } from '../ui/AnimatedCheckbox';
 import { MatrixInput } from '../ui/MatrixInput';
 import { MapPicker } from '../ui/MapPicker';
+import { CurpConsultaModal } from '../ui/CurpConsultaModal';
 import { PortabilidadAnexo } from './PortabilidadAnexo';
 import { SiacValidator } from '../ui/SiacValidator';
 function getCurrentUserId(): string {
@@ -102,7 +103,43 @@ const PLATAFORMAS_ADICIONALES = [
   { id: 'f1_tv', provider: 'F1 TV', name: 'Suscripción F1 TV Pro', price: 129 },
 ];
 
-export default function NewSaleForm({ onBack }: { onBack: () => void }) {
+export default function NewSaleForm({ onBack, userRole }: { onBack: () => void; userRole?: string }) {
+  // Roles autorizados a consultar la operadora real (cuidar calidad de captura)
+  const ROLES_OPERADORA = ['admin', 'administrador', 'gerente', 'manager', 'superuser'];
+  const canQueryOperator = ROLES_OPERADORA.includes(String(userRole || '').toLowerCase());
+
+  const [curpModalOpen, setCurpModalOpen] = useState(false);
+  const [operatorResult, setOperatorResult] = useState<Record<string, string>>({});
+
+  // Consulta operadora real al backend (solo admin/gerente)
+  const consultarOperadora = async (numero: string, field: string) => {
+    if (!canQueryOperator) {
+      toast.error('Solo administradores y gerentes pueden consultar la operadora real.');
+      return;
+    }
+    if (!/^\d{10}$/.test(numero)) {
+      toast.error('El número debe tener 10 dígitos.');
+      return;
+    }
+    try {
+      const res = await fetch('/api/operator/lookup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ numero, userRole }),
+      });
+      const data = await res.json();
+      if (!data.ok) { toast.error(data.error || 'Error consultando operadora'); return; }
+      setOperatorResult(prev => ({ ...prev, [field]: data.zona }));
+      toast.success(`✓ ${data.zona}`, { duration: 6000 });
+      // Abrir portal IFT en nueva pestaña para consulta oficial
+      if (data.portalIft) {
+        window.open(data.portalIft, '_blank', 'noopener,noreferrer');
+      }
+    } catch (err: any) {
+      toast.error(err?.message || 'Error en la consulta');
+    }
+  };
+
   const [step, setStep] = useState(1);
   const [form, setForm] = useState<Partial<CustomerCaptureData>>({
     folio: `FOL-${Math.floor(Math.random() * 1000000)}`,
@@ -111,7 +148,7 @@ export default function NewSaleForm({ onBack }: { onBack: () => void }) {
     tipoServicio: 'residencial',
     categoriaProducto: 'infinitum_puro',
     streamingElegido: 'ninguno',
-    mismaDireccionIne: true,
+    mismaDireccionIne: false,
     coordenadas: '19.432608, -99.133209' // Default CDMX Zocalo
   });
   
@@ -748,6 +785,35 @@ const exportToPDF = async () => {
 
   const currentStepLabel = steps.find(s => s.id === step)?.label || '';
 
+  /** Reinicia el formulario al estado inicial — confirma con el usuario antes. */
+  const handleClearForm = () => {
+    if (!window.confirm('¿Limpiar todo el formulario?\n\nSe perderán todos los datos capturados (INE, comprobante, dirección, paquete, etc.). Esta acción no se puede deshacer.')) return;
+    setForm({
+      folio: `FOL-${Math.floor(Math.random() * 1000000)}`,
+      fechaSolicitud: new Date().toISOString().split('T')[0],
+      tipoCliente: 'linea_nueva',
+      tipoServicio: 'residencial',
+      categoriaProducto: 'infinitum_puro',
+      streamingElegido: 'ninguno',
+      mismaDireccionIne: false,
+      coordenadas: '19.432608, -99.133209',
+    });
+    setSelectedPackage(null);
+    setStep(1);
+    setError('');
+    setOcrBgStatus('idle');
+    setOcrBgMessage('');
+    setOcrBgFieldsCount(0);
+    setDupCheck({});
+    setCarrierInfo({});
+    setTelTitularVal('idle');
+    setTelRefVal('idle');
+    setEmailVal('idle');
+    setPortarVal('idle');
+    setShowAnexo(false);
+    toast.success('🧹 Formulario limpio — empieza de nuevo');
+  };
+
   return (
     <>
     <div className="max-w-4xl mx-auto space-y-6">
@@ -776,10 +842,21 @@ const exportToPDF = async () => {
         >
           <ChevronLeft className="w-6 h-6 text-white" />
         </button>
-        <div>
+        <div className="flex-1">
           <h1 className="text-2xl font-bold text-white">Registrar Nueva Venta</h1>
           <p className="text-slate-400 text-sm">Captura de expediente y selección de paquete</p>
         </div>
+        {/* Botón Limpiar Formulario — reset total con confirmación */}
+        <button
+          type="button"
+          onClick={handleClearForm}
+          className="bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 hover:border-red-500/50 text-red-300 hover:text-red-200 px-4 py-2 rounded-xl flex items-center gap-2 text-sm font-semibold transition-colors shrink-0"
+          title="Reinicia todos los campos del formulario"
+        >
+          <X className="w-4 h-4" />
+          <span className="hidden sm:inline">Limpiar Formulario</span>
+          <span className="sm:hidden">Limpiar</span>
+        </button>
       </div>
 
       {/* Stepper */}
@@ -932,9 +1009,21 @@ const exportToPDF = async () => {
 
             {/* Datos Personales */}
             <div>
-              <h2 className="text-xl font-semibold text-white flex items-center gap-2 mb-6">
-                <User className="w-5 h-5 text-blue-400" /> Datos Personales
-              </h2>
+              <div className="flex items-center justify-between mb-6">
+                <h2 className="text-xl font-semibold text-white flex items-center gap-2">
+                  <User className="w-5 h-5 text-blue-400" /> Datos Personales
+                </h2>
+                {/* Botón Consultar CURP — abre modal con generador oficial RENAPO */}
+                <button
+                  type="button"
+                  onClick={() => setCurpModalOpen(true)}
+                  className="bg-gradient-to-r from-violet-600 to-purple-600 hover:from-violet-500 hover:to-purple-500 text-white px-4 py-2 rounded-xl text-sm font-semibold flex items-center gap-2 transition-colors shadow-lg shadow-violet-500/20 ring-1 ring-violet-400/20"
+                  title="Generar CURP con algoritmo oficial RENAPO + descarga PDF SEGOB"
+                >
+                  <FileText className="w-4 h-4" />
+                  Consultar CURP
+                </button>
+              </div>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div>
                   <label className="block text-sm font-medium text-slate-400 mb-1.5">Nombres</label>
@@ -999,6 +1088,20 @@ const exportToPDF = async () => {
                     <p className="text-[11px] text-cyan-400 mt-1 flex items-center gap-1.5">
                       <Phone className="w-3 h-3" /> Zona: <strong>{carrierInfo.telefonoTitular}</strong>
                     </p>
+                  )}
+                  {/* Botón consultar operadora real — solo admin/gerente */}
+                  {canQueryOperator && form.telefonoTitular?.length === 10 && (
+                    <button
+                      type="button"
+                      onClick={() => consultarOperadora(form.telefonoTitular!, 'telefonoTitular')}
+                      className="mt-2 inline-flex items-center gap-1 text-[11px] font-semibold text-violet-300 hover:text-violet-200 bg-violet-500/10 border border-violet-500/30 hover:bg-violet-500/20 rounded-lg px-2 py-1 transition-colors"
+                      title="Solo admin/gerente — abre portal IFT en nueva ventana"
+                    >
+                      🔍 Consultar operadora real (IFT)
+                    </button>
+                  )}
+                  {operatorResult.telefonoTitular && (
+                    <p className="text-[10px] text-violet-300 mt-1">→ {operatorResult.telefonoTitular}</p>
                   )}
                   {/* Duplicados detectados */}
                   {dupCheck.telefonoTitular && dupCheck.telefonoTitular.length > 0 && (
@@ -1705,6 +1808,17 @@ const exportToPDF = async () => {
                     <p className="text-[10px] text-amber-300/70 mt-1 italic">
                       ⓘ Por portabilidad numérica MX, la operadora actual puede ser distinta. Confírmala con el cliente.
                     </p>
+                    {/* Botón consultar operadora real — solo admin/gerente */}
+                    {canQueryOperator && form.numeroAPortar?.length === 10 && (
+                      <button
+                        type="button"
+                        onClick={() => consultarOperadora(form.numeroAPortar!, 'numeroAPortar')}
+                        className="mt-2 inline-flex items-center gap-1 text-[11px] font-semibold text-violet-300 hover:text-violet-200 bg-violet-500/10 border border-violet-500/30 hover:bg-violet-500/20 rounded-lg px-2 py-1 transition-colors"
+                        title="Solo admin/gerente — abre portal IFT"
+                      >
+                        🔍 Consultar operadora real (IFT)
+                      </button>
+                    )}
                     {dupCheck.numeroAPortar && dupCheck.numeroAPortar.length > 0 && (
                       <div className={cn(
                         "mt-2 p-2 rounded-lg border text-xs",
@@ -2152,6 +2266,25 @@ const exportToPDF = async () => {
 
       </div>
     </div>
+    {/* Modal Consultar CURP — algoritmo oficial RENAPO + PDF SEGOB */}
+    <CurpConsultaModal
+      open={curpModalOpen}
+      onClose={() => setCurpModalOpen(false)}
+      initial={{
+        nombres: form.nombres,
+        primerApellido: form.apellidoPaterno,
+        segundoApellido: form.apellidoMaterno,
+      }}
+      onConfirm={({ curp, nombres, primerApellido, segundoApellido }) => {
+        updateForm({
+          curp,
+          nombres: nombres || form.nombres,
+          apellidoPaterno: primerApellido || form.apellidoPaterno,
+          apellidoMaterno: segundoApellido || form.apellidoMaterno,
+        });
+      }}
+    />
+
     {showAnexo && (
       <PortabilidadAnexo
         data={{

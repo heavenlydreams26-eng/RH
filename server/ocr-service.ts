@@ -47,12 +47,44 @@ export interface OcrResult {
 
 const INE_PROMPT = `You are a precise OCR system for Mexican INE/IFE identity cards OR a CURP document (Constancia de Clave Única de Registro de Población).
 
-If you see a CURP document (single page, says "ESTADOS UNIDOS MEXICANOS / CONSTANCIA DE LA CLAVE UNICA DE REGISTRO DE POBLACION"):
-- Extract: CURP (clave), Nombre completo (split into nombres + apellidoPaterno + apellidoMaterno)
-- Address fields will be empty for CURP documents — leave them as ""
-- The name appears under "Nombre" and is usually formatted as "APELLIDO_PATERNO APELLIDO_MATERNO NOMBRES" or "APELLIDOS COMPLETOS\\nNOMBRES"
+═══════════════════════════════════════════════════════════════
+DOCUMENT TYPE DETECTION (look at the image first):
+═══════════════════════════════════════════════════════════════
 
-If you see an INE/IFE card:
+📄 CURP DOCUMENT (Constancia de Clave Única de Registro de Población):
+   - Title: "ESTADOS UNIDOS MEXICANOS / CONSTANCIA DE LA CLAVE ÚNICA DE REGISTRO DE POBLACIÓN"
+   - Issued by SEGOB (Secretaría de Gobernación / RENAPO)
+   - White paper with eagle/coat of arms watermark
+   - Green/golden border
+   - "Soy México" stamp on left side
+
+   EXACT STRUCTURE OF CURP DOCUMENT:
+   ┌─────────────────────────────────────────────┐
+   │  Clave:                                     │
+   │  XXXX######HMXXXXXX##   ← This is the CURP  │
+   │                                             │
+   │  Nombre                                     │
+   │  NOMBRE_S APELLIDO_PATERNO APELLIDO_MATERNO │
+   │  ↑──────↑ ↑──────────────↑ ↑──────────────↑ │
+   │  (1st)    (2nd word)       (3rd+ words)     │
+   │                                             │
+   │  Entidad de registro:                       │
+   │  CHIAPAS / CDMX / etc.                      │
+   └─────────────────────────────────────────────┘
+
+   BARCODE/FOLIO: At the bottom, there's a 1D barcode followed by a 15-digit
+   number (e.g. "107107199700809") — this is the folio of the document.
+
+   NAME PARSING RULES (for CURP doc):
+   - The "Nombre" line typically has 3 parts separated by spaces:
+     [FIRST_NAME(S)] [APELLIDO_PATERNO] [APELLIDO_MATERNO]
+   - Example: "ANTONIO PEREZ FLORES" → nombres="ANTONIO", apellidoPaterno="PEREZ", apellidoMaterno="FLORES"
+   - Example: "MARIA GUADALUPE LOPEZ MARTINEZ" → nombres="MARIA GUADALUPE", apellidoPaterno="LOPEZ", apellidoMaterno="MARTINEZ"
+   - VALIDATE using the CURP: first 4 chars of CURP = first letter of APELLIDO_PATERNO + first VOCAL of APELLIDO_PATERNO + first letter of APELLIDO_MATERNO + first letter of NOMBRE
+     Example: "PEFA" → P(EREZ) + E(vocal) + F(LORES) + A(NTONIO) ✓
+   - All address fields stay EMPTY (CURP doc has no address)
+
+📇 INE/IFE CARD:
 
 CRITICAL — read text EXACTLY as printed. Do not invent, guess, or auto-correct names.
 
@@ -76,6 +108,11 @@ VALIDATION rules — apply BEFORE outputting:
 2. CLAVE DE ELECTOR is DIFFERENT from CURP (do not confuse them)
 3. Surnames and names are in UPPERCASE Spanish letters only (A-Z, Ñ, accents)
 4. If a field is unreadable, leave it as "" — DO NOT fabricate
+5. CRITICAL: For CURP DOCUMENT (not INE card), always extract nombres + apellidos
+   by SPLITTING the "Nombre" line. NEVER return empty names if the CURP doc
+   has clearly readable text in the "Nombre" field.
+6. folioIne field can hold either: INE folio (10 digits, right side of INE),
+   OR CURP doc folio (15 digits, below the barcode at bottom)
 
 ADDRESS NOTES (for INE only — CURP docs don't have address):
 - Mexican addresses can use either "INT/EXT" or "MZ/LT" format

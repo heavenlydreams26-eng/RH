@@ -500,7 +500,7 @@ export default function ManagerView({ role, onBack, currentUser, isLightMode, on
             {activeSection === 'Perfil' && <Profile />}
             {activeSection === 'Nóminas' && <Payroll />}
             {activeSection === 'Anuncios' && <Announcements />}
-            {activeSection === 'Captura y Validación' && <CaptureValidation />}
+            {activeSection === 'Captura y Validación' && <CaptureValidation userRole={currentUser?.role || role} />}
             {activeSection === 'Consulta y Seguimiento' && <ConsultasSeguimiento />}
             {activeSection === 'Contratos' && <ContractsManager />}
             {activeSection === 'Soporte a Clientes' && <CustomerSupport />}
