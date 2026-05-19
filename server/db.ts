@@ -288,6 +288,35 @@ export const Ventas = {
   getAll: () => db.prepare('SELECT * FROM ventas ORDER BY created_at DESC').all(),
   getByAsesor: (id: string) => db.prepare('SELECT * FROM ventas WHERE asesor_id=? ORDER BY created_at DESC').all(id),
   getById: (id: string) => db.prepare('SELECT * FROM ventas WHERE id=?').get(id),
+  /**
+   * Busca un valor (teléfono o email) en CUALQUIER campo relevante de ventas:
+   * - telefono (titular guardado en la venta)
+   * - metadata JSON (puede contener telefonoTitular, telefonoReferencia, correo, numeroAPortar)
+   * Devuelve coincidencias normalizadas con info útil para alertar al asesor.
+   */
+  searchByPhoneOrEmail: (value: string) => {
+    if (!value) return [];
+    const v = value.trim().toLowerCase();
+    // LIKE %v% para que detecte tanto coincidencia directa en `telefono` como dentro del JSON metadata
+    const rows = db.prepare(`
+      SELECT id, folio, status, nombres, apellidos, telefono, tipo_cliente, fecha_solicitud, metadata, created_at
+      FROM ventas
+      WHERE LOWER(telefono) = ?
+         OR LOWER(metadata) LIKE ?
+      ORDER BY created_at DESC LIMIT 10
+    `).all(v, `%${v}%`) as any[];
+    return rows.map(r => ({
+      source: 'ventas' as const,
+      id: r.id,
+      folio: r.folio,
+      status: r.status,
+      nombre: [r.nombres, r.apellidos].filter(Boolean).join(' '),
+      telefono: r.telefono,
+      tipoCliente: r.tipo_cliente,
+      esMoroso: r.status === 'moroso' || r.status === 'cancelado',
+      fecha: r.fecha_solicitud || r.created_at,
+    }));
+  },
   create: (data: any) => db.prepare(`
     INSERT INTO ventas (id,folio,asesor_id,asesor_nombre,status,nombres,apellidos,telefono,
       direccion,colonia,municipio,tipo_cliente,tipo_servicio,plan,renta_mensual,zona,notas,
@@ -337,6 +366,35 @@ export const SiacRecords = {
   `).run(data),
   deleteAll: () => db.prepare('DELETE FROM siac_records').run(),
   count: () => (db.prepare('SELECT COUNT(*) as c FROM siac_records').get() as any).c,
+  /**
+   * Busca un teléfono/email en registros SIAC.
+   * Campos: telefono_asignado, telefono_portado, correo.
+   */
+  searchByPhoneOrEmail: (value: string) => {
+    if (!value) return [];
+    const v = value.trim().toLowerCase();
+    const rows = db.prepare(`
+      SELECT id, folio_siac, estatus_siac, telefono_asignado, telefono_portado, correo,
+             tipo_cliente, fecha_captura, estatus_pisa, motivo_rechazo
+      FROM siac_records
+      WHERE telefono_asignado = ?
+         OR telefono_portado = ?
+         OR LOWER(correo) = ?
+      ORDER BY fecha_captura DESC LIMIT 10
+    `).all(v, v, v) as any[];
+    return rows.map(r => ({
+      source: 'siac' as const,
+      id: r.id,
+      folio: r.folio_siac,
+      status: r.estatus_siac,
+      telefono: r.telefono_asignado || r.telefono_portado,
+      correo: r.correo,
+      tipoCliente: r.tipo_cliente,
+      esMoroso: /morosa?|cancelad|rechaz/i.test(r.estatus_siac || r.estatus_pisa || ''),
+      motivoRechazo: r.motivo_rechazo,
+      fecha: r.fecha_captura,
+    }));
+  },
 };
 
 export const Tickets = {

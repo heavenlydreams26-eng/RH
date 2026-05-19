@@ -69,6 +69,7 @@ interface CustomerCaptureData {
   nip?: string;
   anexoPortabilidad?: string;
   anexoPendiente?: boolean;
+  anexoFileName?: string;
 
   fechaSolicitud: string;
 }
@@ -119,6 +120,53 @@ export default function NewSaleForm({ onBack }: { onBack: () => void }) {
   const [telRefVal, setTelRefVal] = useState<ValidationState>('idle');
   const [emailVal, setEmailVal] = useState<ValidationState>('idle');
   const [emailMsg, setEmailMsg] = useState('');
+  const [portarVal, setPortarVal] = useState<ValidationState>('idle');
+
+  // Duplicate-check + carrier-detect state
+  type DupHit = {
+    source: 'ventas' | 'siac';
+    id: string;
+    folio?: string;
+    status?: string;
+    nombre?: string;
+    telefono?: string;
+    correo?: string;
+    tipoCliente?: string;
+    esMoroso?: boolean;
+    motivoRechazo?: string;
+    fecha?: string;
+  };
+  const [dupCheck, setDupCheck] = useState<Record<string, DupHit[]>>({});
+  const [carrierInfo, setCarrierInfo] = useState<Record<string, string>>({});
+  const dupCheckTimer = useRef<any>(null);
+
+  // Llama al backend para detectar duplicados y operadora. Debounced 600ms.
+  const checkDuplicates = (fields: { telefonoTitular?: string; telefonoReferencia?: string; correo?: string; numeroAPortar?: string }) => {
+    if (dupCheckTimer.current) clearTimeout(dupCheckTimer.current);
+    dupCheckTimer.current = setTimeout(async () => {
+      try {
+        const res = await fetch('/api/customers/check', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(fields),
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        setDupCheck(prev => ({ ...prev, ...(data.duplicates || {}) }));
+        setCarrierInfo(prev => ({ ...prev, ...(data.carriers || {}) }));
+        // Toast si hay duplicados
+        const dupCount: number = Object.values(data.duplicates || {}).reduce<number>((acc, arr) => acc + (Array.isArray(arr) ? arr.length : 0), 0);
+        if (dupCount > 0) {
+          const morosos = Object.values(data.duplicates || {}).flat().filter((d: any) => d.esMoroso).length;
+          if (morosos > 0) {
+            toast.error(`⚠️ ${morosos} coincidencia${morosos !== 1 ? 's' : ''} con cliente MOROSO/cancelado — revisa antes de continuar`, { duration: 8000 });
+          } else {
+            toast.warning(`ℹ️ ${dupCount} coincidencia${dupCount !== 1 ? 's' : ''} en BD — revisa si es el mismo cliente`, { duration: 6000 });
+          }
+        }
+      } catch (e) { /* silencioso */ }
+    }, 600);
+  };
 
   const validatePhone = (val: string): ValidationState =>
     /^\d{10}$/.test(val.replace(/\D/g, '')) ? 'ok' : 'error';
@@ -903,11 +951,40 @@ const exportToPDF = async () => {
                       updateForm({ telefonoTitular: v });
                       // Validación en vivo
                       if (v.length === 0) setTelTitularVal('idle');
-                      else if (v.length === 10) setTelTitularVal('ok');
+                      else if (v.length === 10) {
+                        setTelTitularVal('ok');
+                        // Cuando complete 10 dígitos, busca duplicados + operadora
+                        checkDuplicates({ telefonoTitular: v });
+                      }
                       else setTelTitularVal('error');
                     }}
                     onBlur={e => setTelTitularVal(e.target.value ? validatePhone(e.target.value) : 'idle')}
                   />
+                  {/* Carrier detectado */}
+                  {carrierInfo.telefonoTitular && (
+                    <p className="text-[11px] text-cyan-400 mt-1 flex items-center gap-1.5">
+                      <Phone className="w-3 h-3" /> Operadora detectada: <strong>{carrierInfo.telefonoTitular}</strong>
+                    </p>
+                  )}
+                  {/* Duplicados detectados */}
+                  {dupCheck.telefonoTitular && dupCheck.telefonoTitular.length > 0 && (
+                    <div className={cn(
+                      "mt-2 p-2 rounded-lg border text-xs",
+                      dupCheck.telefonoTitular.some(d => d.esMoroso) ? 'border-red-500/40 bg-red-500/10 text-red-300' : 'border-amber-500/40 bg-amber-500/10 text-amber-300'
+                    )}>
+                      <div className="font-semibold flex items-center gap-1 mb-1">
+                        <AlertCircle className="w-3.5 h-3.5" />
+                        {dupCheck.telefonoTitular.some(d => d.esMoroso)
+                          ? `⚠️ Cliente MOROSO/cancelado encontrado (${dupCheck.telefonoTitular.length})`
+                          : `Duplicado: ${dupCheck.telefonoTitular.length} match${dupCheck.telefonoTitular.length !== 1 ? 'es' : ''} en BD`}
+                      </div>
+                      {dupCheck.telefonoTitular.slice(0, 2).map((d, i) => (
+                        <div key={i} className="ml-4 text-[10px] opacity-80">
+                          • [{d.source}] {d.folio || d.id?.slice(0, 8)} — {d.nombre || 'Sin nombre'} ({d.status || 'sin status'})
+                        </div>
+                      ))}
+                    </div>
+                  )}
                   {telTitularVal === 'error' && (form.telefonoTitular?.length || 0) > 0 && (
                     <p className="text-red-400 text-xs mt-1">
                       Faltan {10 - (form.telefonoTitular?.length || 0)} dígito{10 - (form.telefonoTitular?.length || 0) !== 1 ? 's' : ''}
@@ -936,7 +1013,10 @@ const exportToPDF = async () => {
                       const v = e.target.value.replace(/\D/g,'').slice(0,10);
                       updateForm({ telefonoReferencia: v });
                       if (v.length === 0) setTelRefVal('idle');
-                      else if (v.length === 10) setTelRefVal('ok');
+                      else if (v.length === 10) {
+                        setTelRefVal('ok');
+                        checkDuplicates({ telefonoReferencia: v });
+                      }
                       else setTelRefVal('error');
                     }}
                     onBlur={e => setTelRefVal(e.target.value ? validatePhone(e.target.value) : 'idle')}
@@ -945,6 +1025,22 @@ const exportToPDF = async () => {
                     <p className="text-red-400 text-xs mt-1">
                       Faltan {10 - (form.telefonoReferencia?.length || 0)} dígito{10 - (form.telefonoReferencia?.length || 0) !== 1 ? 's' : ''}
                     </p>
+                  )}
+                  {carrierInfo.telefonoReferencia && (
+                    <p className="text-[11px] text-cyan-400 mt-1 flex items-center gap-1.5">
+                      <Phone className="w-3 h-3" /> Operadora: <strong>{carrierInfo.telefonoReferencia}</strong>
+                    </p>
+                  )}
+                  {dupCheck.telefonoReferencia && dupCheck.telefonoReferencia.length > 0 && (
+                    <div className={cn(
+                      "mt-2 p-2 rounded-lg border text-xs",
+                      dupCheck.telefonoReferencia.some(d => d.esMoroso) ? 'border-red-500/40 bg-red-500/10 text-red-300' : 'border-amber-500/40 bg-amber-500/10 text-amber-300'
+                    )}>
+                      <div className="font-semibold flex items-center gap-1">
+                        <AlertCircle className="w-3.5 h-3.5" />
+                        {dupCheck.telefonoReferencia.some(d => d.esMoroso) ? '⚠️ Cliente MOROSO' : `${dupCheck.telefonoReferencia.length} duplicado(s)`}
+                      </div>
+                    </div>
                   )}
                 </div>
 
@@ -962,10 +1058,31 @@ const exportToPDF = async () => {
                       emailVal === 'ok' ? 'border-green-500/60' : emailVal === 'error' ? 'border-red-500/60' : 'border-white/10')}
                     value={form.correo || ''}
                     onChange={e => { updateForm({ correo: e.target.value }); setEmailVal('idle'); }}
-                    onBlur={e => validateEmail(e.target.value)}
+                    onBlur={e => {
+                      validateEmail(e.target.value);
+                      if (e.target.value && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e.target.value)) {
+                        checkDuplicates({ correo: e.target.value });
+                      }
+                    }}
                   />
                   {emailVal === 'ok' && <p className="text-green-400 text-xs mt-1">✓ Dominio de correo verificado</p>}
                   {emailVal === 'error' && <p className="text-red-400 text-xs mt-1">✗ {emailMsg}</p>}
+                  {dupCheck.correo && dupCheck.correo.length > 0 && (
+                    <div className={cn(
+                      "mt-2 p-2 rounded-lg border text-xs",
+                      dupCheck.correo.some(d => d.esMoroso) ? 'border-red-500/40 bg-red-500/10 text-red-300' : 'border-amber-500/40 bg-amber-500/10 text-amber-300'
+                    )}>
+                      <div className="font-semibold flex items-center gap-1">
+                        <AlertCircle className="w-3.5 h-3.5" />
+                        Correo ya registrado ({dupCheck.correo.length} match{dupCheck.correo.length !== 1 ? 'es' : ''})
+                      </div>
+                      {dupCheck.correo.slice(0, 2).map((d, i) => (
+                        <div key={i} className="ml-4 text-[10px] opacity-80 mt-1">
+                          • [{d.source}] {d.folio || d.id?.slice(0, 8)} — {d.nombre || d.correo || '—'}
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
@@ -1406,62 +1523,148 @@ const exportToPDF = async () => {
                 </h3>
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                   <div>
-                    <label className="block text-sm font-medium text-slate-400 mb-1.5">Número a Portar (10 dígitos)</label>
-                    <MatrixInput type="tel" maxLength={10} className="w-full bg-slate-900 border border-white/10 rounded-xl p-3 text-white focus:ring-1 focus:ring-blue-500" 
-                      value={form.numeroAPortar || ''} onChange={e => updateForm({ numeroAPortar: e.target.value })} />
+                    <label className="text-sm font-medium text-slate-400 mb-1.5 flex items-center gap-2">
+                      Número a Portar <span className="text-red-400">*</span>
+                      {portarVal === 'ok' && <CheckCircle className="w-3.5 h-3.5 text-green-400" />}
+                      {portarVal === 'error' && <AlertCircle className="w-3.5 h-3.5 text-red-400" />}
+                      <span className={cn("ml-auto text-[10px] font-mono",
+                        (form.numeroAPortar?.length || 0) === 10 ? 'text-green-400' : 'text-slate-500')}>
+                        {form.numeroAPortar?.length || 0}/10
+                      </span>
+                    </label>
+                    <MatrixInput
+                      type="tel" inputMode="numeric" maxLength={10}
+                      placeholder="10 dígitos"
+                      className={cn("w-full bg-slate-900 border rounded-xl p-3 text-white focus:ring-1 focus:ring-blue-500",
+                        portarVal === 'ok' ? 'border-green-500/60' : portarVal === 'error' ? 'border-red-500/60' : 'border-white/10')}
+                      value={form.numeroAPortar || ''}
+                      onChange={e => {
+                        const v = e.target.value.replace(/\D/g,'').slice(0,10);
+                        updateForm({ numeroAPortar: v });
+                        if (v.length === 0) setPortarVal('idle');
+                        else if (v.length === 10) {
+                          setPortarVal('ok');
+                          checkDuplicates({ numeroAPortar: v });
+                        }
+                        else setPortarVal('error');
+                      }}
+                    />
+                    {portarVal === 'error' && (form.numeroAPortar?.length || 0) > 0 && (
+                      <p className="text-red-400 text-xs mt-1">
+                        Faltan {10 - (form.numeroAPortar?.length || 0)} dígito{10 - (form.numeroAPortar?.length || 0) !== 1 ? 's' : ''}
+                      </p>
+                    )}
+                    {carrierInfo.numeroAPortar && (
+                      <p className="text-[11px] text-cyan-400 mt-1 flex items-center gap-1.5">
+                        <Phone className="w-3 h-3" /> Operadora origen: <strong>{carrierInfo.numeroAPortar}</strong>
+                      </p>
+                    )}
+                    {dupCheck.numeroAPortar && dupCheck.numeroAPortar.length > 0 && (
+                      <div className={cn(
+                        "mt-2 p-2 rounded-lg border text-xs",
+                        dupCheck.numeroAPortar.some(d => d.esMoroso) ? 'border-red-500/40 bg-red-500/10 text-red-300' : 'border-amber-500/40 bg-amber-500/10 text-amber-300'
+                      )}>
+                        <div className="font-semibold flex items-center gap-1">
+                          <AlertCircle className="w-3.5 h-3.5" />
+                          {dupCheck.numeroAPortar.some(d => d.esMoroso) ? '⚠️ MOROSO' : 'Número ya en BD'}
+                        </div>
+                        {dupCheck.numeroAPortar.slice(0, 2).map((d, i) => (
+                          <div key={i} className="ml-4 text-[10px] opacity-80 mt-1">
+                            • [{d.source}] {d.folio || d.id?.slice(0, 8)} — {d.status || ''}
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                   <div>
                     <label className="block text-sm font-medium text-slate-400 mb-1.5">Compañía Actual</label>
                     <select className="w-full bg-slate-900 border border-white/10 rounded-xl p-3 text-white focus:ring-1 focus:ring-blue-500"
                       value={form.companiaActual || ''} onChange={e => updateForm({ companiaActual: e.target.value })}>
                       <option value="">Seleccionar compañía...</option>
+                      <option value="Telcel">Telcel</option>
+                      <option value="AT&T">AT&amp;T</option>
+                      <option value="Movistar">Movistar</option>
+                      <option value="Bait">Bait</option>
+                      <option value="Unefon">Unefon</option>
                       <option value="Izzi">Izzi</option>
                       <option value="Totalplay">Totalplay</option>
                       <option value="Megacable">Megacable</option>
                       <option value="Telmex">Telmex (Cambio de domicilio)</option>
                       <option value="Otro">Otro</option>
                     </select>
+                    {carrierInfo.numeroAPortar && !form.companiaActual && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const detected = carrierInfo.numeroAPortar;
+                          const match = ['Telcel','AT&T','Movistar','Bait','Unefon'].find(c => detected.includes(c));
+                          if (match) updateForm({ companiaActual: match });
+                        }}
+                        className="mt-1 text-[10px] text-cyan-400 underline hover:text-cyan-300"
+                      >
+                        Usar detectada: {carrierInfo.numeroAPortar}
+                      </button>
+                    )}
                   </div>
                   <div>
                     <label className="block text-sm font-medium text-slate-400 mb-1.5">NIP de Portabilidad</label>
-                    <MatrixInput type="text" maxLength={4} className="w-full bg-slate-900 border border-white/10 rounded-xl p-3 text-white focus:ring-1 focus:ring-blue-500 font-mono tracking-widest text-center" 
+                    <MatrixInput type="text" maxLength={4} className="w-full bg-slate-900 border border-white/10 rounded-xl p-3 text-white focus:ring-1 focus:ring-blue-500 font-mono tracking-widest text-center"
                       value={form.nip || ''} onChange={e => updateForm({ nip: e.target.value })} placeholder="1234" />
                   </div>
                 </div>
-                <div className="mt-4 pt-4 border-t border-white/10 space-y-3">
-                  {/* Botón principal del Anexo */}
-                  <button
-                    type="button"
-                    disabled={form.anexoPendiente}
-                    onClick={() => { updateForm({ anexoPortabilidad: 'generated' }); setShowAnexo(true); }}
-                    className={cn(
-                      "w-full border-2 border-dashed rounded-xl p-5 text-center transition-colors flex flex-col items-center gap-2",
-                      form.anexoPendiente
-                        ? 'border-slate-700 bg-slate-800/50 text-slate-500 cursor-not-allowed opacity-50'
-                        : form.anexoPortabilidad
-                          ? 'border-green-500/40 bg-green-500/10 hover:bg-green-500/20 cursor-pointer'
-                          : 'border-blue-500/30 bg-blue-500/5 hover:bg-blue-500/10 cursor-pointer'
-                    )}
-                  >
-                    <Phone className={`w-7 h-7 ${form.anexoPortabilidad ? 'text-green-400' : 'text-blue-400'}`} />
-                    <p className={`text-sm font-bold uppercase tracking-wide ${form.anexoPortabilidad ? 'text-green-300' : 'text-blue-300'}`}>
-                      {form.anexoPortabilidad ? '✅ Anexo Generado — Ver / Reimprimir' : 'Generar Anexo de Portabilidad'}
-                    </p>
-                    <p className={`text-xs ${form.anexoPortabilidad ? 'text-green-400/70' : 'text-blue-400/70'}`}>
-                      {form.anexoPendiente ? 'Se generará después' : 'Se auto-llena con los datos del cliente · Imprimible y exportable a PDF'}
-                    </p>
-                  </button>
-
-                  <div className="flex items-center gap-3 bg-slate-900 border border-white/10 rounded-xl p-4">
-                    <AnimatedCheckbox
-                      checked={form.anexoPendiente || false}
-                      onChange={(checked) => {
-                        updateForm({ anexoPendiente: checked });
-                        if (checked) updateForm({ anexoPortabilidad: undefined });
-                      }}
-                      label="Generar Anexo de Portabilidad más tarde"
-                    />
-                  </div>
+                <div className="mt-4 pt-4 border-t border-white/10">
+                  {/* Uploader de foto/PDF del Anexo de Portabilidad firmado */}
+                  <label className="block text-sm font-medium text-white mb-2 flex items-center gap-2">
+                    <Upload className="w-4 h-4 text-blue-400" />
+                    Subir Anexo de Portabilidad (foto o PDF)
+                  </label>
+                  <p className="text-xs text-slate-400 mb-3">
+                    Sube una foto clara o PDF escaneado del Anexo de Portabilidad firmado por el cliente.
+                  </p>
+                  {form.anexoPortabilidad ? (
+                    <div className="border-2 border-green-500/40 bg-green-500/10 rounded-xl p-4 flex items-center gap-3">
+                      <CheckCircle className="w-6 h-6 text-green-400 shrink-0" />
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-semibold text-green-300">✓ Anexo cargado</p>
+                        <p className="text-[11px] text-green-400/70 truncate">{form.anexoFileName || 'Archivo subido'}</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => updateForm({ anexoPortabilidad: undefined, anexoFileName: undefined })}
+                        className="text-xs text-red-400 hover:text-red-300 px-2 py-1 rounded hover:bg-red-500/10"
+                      >
+                        Quitar
+                      </button>
+                    </div>
+                  ) : (
+                    <label className="border-2 border-dashed border-blue-500/30 bg-blue-500/5 hover:bg-blue-500/10 rounded-xl p-5 text-center cursor-pointer flex flex-col items-center gap-2 transition-colors">
+                      <input
+                        type="file"
+                        accept="image/*,application/pdf"
+                        className="hidden"
+                        onChange={e => {
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          const reader = new FileReader();
+                          reader.onload = () => {
+                            updateForm({
+                              anexoPortabilidad: reader.result as string,
+                              anexoFileName: file.name,
+                            });
+                            toast.success(`✓ Anexo "${file.name}" cargado`);
+                          };
+                          reader.readAsDataURL(file);
+                        }}
+                      />
+                      <Upload className="w-7 h-7 text-blue-400" />
+                      <p className="text-sm font-bold text-blue-300 uppercase tracking-wide">
+                        Tomar Foto o Seleccionar Archivo
+                      </p>
+                      <p className="text-xs text-blue-400/70">
+                        JPG, PNG o PDF · El anexo debe estar firmado por el cliente
+                      </p>
+                    </label>
+                  )}
                 </div>
               </div>
             )}
@@ -1480,11 +1683,17 @@ const exportToPDF = async () => {
             )}
             <div className="flex justify-between mt-8">
               <button onClick={() => { setError(''); handlePrev(); }} className="bg-slate-800 hover:bg-slate-700 text-white px-6 py-3 rounded-xl font-medium">Atrás</button>
-              <button 
+              <button
                 onClick={() => {
-                  if (form.tipoCliente === 'portado' && !form.anexoPortabilidad && !form.anexoPendiente) {
-                    setError('Debes cargar el Anexo de Portabilidad para continuar o indicar que se subirá después.');
-                    return;
+                  if (form.tipoCliente === 'portado') {
+                    if (!form.numeroAPortar || form.numeroAPortar.length !== 10) {
+                      setError('El Número a Portar debe tener exactamente 10 dígitos.');
+                      return;
+                    }
+                    if (!form.anexoPortabilidad) {
+                      setError('Sube el Anexo de Portabilidad (foto o PDF) firmado por el cliente.');
+                      return;
+                    }
                   }
                   setError('');
                   handleNext();

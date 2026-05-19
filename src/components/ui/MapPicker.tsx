@@ -103,11 +103,24 @@ export function MapPicker({ coords, onCoordsChange, searchAddress }: MapPickerPr
     );
   };
 
+  // Búsqueda manual con los datos actuales del formulario (forzar re-geocoding)
+  const handleManualSearch = () => {
+    if (!searchAddress || searchAddress.length < 5) {
+      setError('Llena al menos calle y colonia antes de buscar');
+      return;
+    }
+    // Resetear el ref para permitir re-buscar la misma dirección si el usuario lo desea
+    lastAutoSearch.current = '';
+    geocode(searchAddress);
+  };
+
+  const canSearchManual = Boolean(searchAddress && searchAddress.length >= 5);
+
   return (
     <div className="space-y-3">
       {/* Estado del auto-geocoding + botón de ubicación actual */}
-      <div className="flex items-center gap-2">
-        <div className="flex-1 flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900/60 border border-emerald-500/20 text-xs text-slate-400">
+      <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
+        <div className="flex-1 min-w-[200px] flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900/60 border border-emerald-500/20 text-xs text-slate-400">
           {searching ? (
             <>
               <Loader2 className="w-4 h-4 text-emerald-400 animate-spin shrink-0" />
@@ -124,6 +137,21 @@ export function MapPicker({ coords, onCoordsChange, searchAddress }: MapPickerPr
             </>
           )}
         </div>
+        {/* Botón NUEVO: Buscar ubicación manualmente con los datos del formulario */}
+        <button
+          type="button"
+          onClick={handleManualSearch}
+          disabled={!canSearchManual || searching}
+          title={canSearchManual ? 'Buscar la ubicación en el mapa con los datos del formulario' : 'Completa al menos calle y colonia'}
+          className="bg-gradient-to-r from-emerald-600 to-emerald-500 hover:from-emerald-500 hover:to-emerald-400 disabled:from-slate-700 disabled:to-slate-700 disabled:opacity-50 disabled:cursor-not-allowed text-white px-4 py-2.5 rounded-xl flex items-center gap-1.5 text-sm font-medium transition-colors shrink-0 shadow-lg shadow-emerald-500/20 ring-1 ring-emerald-400/20"
+        >
+          {searching ? (
+            <Loader2 className="w-4 h-4 animate-spin" />
+          ) : (
+            <Search className="w-4 h-4" />
+          )}
+          Buscar ubicación
+        </button>
         <button
           type="button"
           onClick={getCurrentLocation}

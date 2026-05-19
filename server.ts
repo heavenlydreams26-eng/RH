@@ -64,6 +64,58 @@ const ALLOWED_TABLES = [
   'commission_rules', 'quotas', 'validation_requests',
 ];
 
+/**
+ * Detección APROXIMADA de operadora mexicana por LADA (3 primeros dígitos).
+ * NOTA: Con portabilidad numérica universal (México 2014+), el LADA solo indica
+ * el operador ORIGINAL, no necesariamente el actual. Para precisión real se
+ * requiere consultar la base IFT mediante un servicio pagado (Twilio Lookup, etc.).
+ *
+ * Mapeo basado en rangos publicados por IFT (Instituto Federal de Telecomunicaciones).
+ */
+function detectMexicanCarrier(phone10: string): string {
+  if (!/^\d{10}$/.test(phone10)) return 'Desconocido';
+  const lada3 = phone10.slice(0, 3);
+  const lada2 = phone10.slice(0, 2);
+
+  // Rangos comunes de Telcel (mayoría del territorio mexicano)
+  const telcelLadas = new Set([
+    '333','322','337','341','349','351','353','354','355','356','357','358','359',
+    '378','381','382','384','385','386','387','388','389','391','392','393','394','395','496','497','498','499',
+    '442','443','444','445','446','447','448','449','451','452','453','454','455','456','457','458','459',
+    '461','462','464','465','466','467','468','469','471','472','473','474','475','476','477','478',
+    '492','493','494','495','555','556','557','558','559','614','615','616','618','621','622','623','624',
+    '625','626','627','628','629','631','632','633','634','635','636','637','638','639','641','642','644','645',
+    '646','647','648','649','651','652','653','656','658','659','661','662','664','665','667','668','669',
+    '671','672','673','674','675','676','677','686','687','694','695','696','697','698',
+    '722','723','724','725','726','727','728','729','731','732','733','734','735','736','737','738','739',
+    '741','742','743','744','745','746','747','748','749','751','752','753','754','755','756','757','758','759',
+    '761','762','763','764','765','766','767','768','769','771','772','773','774','775','776','777','778','779',
+    '781','782','783','784','785','786','787','788','789','791','792','793','794','795','796','797','798','799',
+    '951','952','953','954','958','961','962','963','964','965','966','967','968','971','972','981','982','983',
+    '984','985','986','987','988','991','992','993','994','995','996','997','998','999',
+  ]);
+
+  // AT&T (antes Iusacell/Nextel) – rangos predominantes en CDMX/Monterrey
+  const attLadas = new Set([
+    '55','56','81','82', // Algunos rangos de México DF y Monterrey son de AT&T
+  ]);
+
+  // Movistar – rangos mixtos
+  const movistarLadas = new Set([
+    '811','812','813','818','819', // Algunos rangos NL/Edomex
+  ]);
+
+  if (telcelLadas.has(lada3)) return 'Telcel';
+  if (lada2 === '55' || lada2 === '56') {
+    // CDMX: mix de Telcel/AT&T/Movistar — devolver el más probable
+    return 'Telcel (CDMX)';
+  }
+  if (lada2 === '81') return 'AT&T / Telcel (MTY)';
+  if (attLadas.has(lada2)) return 'AT&T';
+  if (movistarLadas.has(lada3)) return 'Movistar';
+  return 'No detectado (revisar manualmente)';
+}
+
 async function startServer() {
   const app = express();
   const PORT = 3000;
@@ -194,6 +246,38 @@ async function startServer() {
   app.delete("/api/ventas/:id", wrap((req: any, res: any) => {
     Ventas.delete(req.params.id);
     res.json({ ok: true });
+  }));
+
+  // ── CHECK DUPLICADOS + DETECCIÓN OPERADORA ───────────────────
+  // POST /api/customers/check
+  // Body: { telefonoTitular?, telefonoReferencia?, correo?, numeroAPortar? }
+  // Devuelve: { duplicates: {field: [{folio, nombre, status, fecha}]}, carriers: {field: 'Telcel'|'AT&T'|...} }
+  app.post("/api/customers/check", wrap((req: any, res: any) => {
+    const { telefonoTitular, telefonoReferencia, correo, numeroAPortar } = req.body || {};
+    const fields: { key: string; value: string }[] = [];
+    if (telefonoTitular && /^\d{10}$/.test(telefonoTitular)) fields.push({ key: 'telefonoTitular', value: telefonoTitular });
+    if (telefonoReferencia && /^\d{10}$/.test(telefonoReferencia)) fields.push({ key: 'telefonoReferencia', value: telefonoReferencia });
+    if (correo && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(correo)) fields.push({ key: 'correo', value: correo.toLowerCase() });
+    if (numeroAPortar && /^\d{10}$/.test(numeroAPortar)) fields.push({ key: 'numeroAPortar', value: numeroAPortar });
+
+    const duplicates: Record<string, any[]> = {};
+    const carriers: Record<string, string> = {};
+
+    for (const f of fields) {
+      // Buscar en ventas (clientes pasados/morosos)
+      const matchesVentas = Ventas.searchByPhoneOrEmail ? Ventas.searchByPhoneOrEmail(f.value) : [];
+      // Buscar en siac_records
+      const matchesSiac = SiacRecords.searchByPhoneOrEmail ? SiacRecords.searchByPhoneOrEmail(f.value) : [];
+      const allMatches = [...matchesVentas, ...matchesSiac];
+      if (allMatches.length > 0) duplicates[f.key] = allMatches;
+
+      // Detectar operadora si es teléfono mexicano
+      if ((f.key === 'telefonoTitular' || f.key === 'telefonoReferencia' || f.key === 'numeroAPortar') && /^\d{10}$/.test(f.value)) {
+        carriers[f.key] = detectMexicanCarrier(f.value);
+      }
+    }
+
+    res.json({ duplicates, carriers });
   }));
 
   // ── SIAC ───────────────────────────────────────────────────
