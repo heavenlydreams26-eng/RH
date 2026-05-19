@@ -45,7 +45,14 @@ export interface OcrResult {
 
 // ─── PROMPTS (compartidos entre GPT y Claude) ────────────────────────────────
 
-const INE_PROMPT = `You are a precise OCR system for Mexican INE/IFE identity cards. You may receive 1-2 images (front and/or back of the same card).
+const INE_PROMPT = `You are a precise OCR system for Mexican INE/IFE identity cards OR a CURP document (Constancia de Clave Única de Registro de Población).
+
+If you see a CURP document (single page, says "ESTADOS UNIDOS MEXICANOS / CONSTANCIA DE LA CLAVE UNICA DE REGISTRO DE POBLACION"):
+- Extract: CURP (clave), Nombre completo (split into nombres + apellidoPaterno + apellidoMaterno)
+- Address fields will be empty for CURP documents — leave them as ""
+- The name appears under "Nombre" and is usually formatted as "APELLIDO_PATERNO APELLIDO_MATERNO NOMBRES" or "APELLIDOS COMPLETOS\\nNOMBRES"
+
+If you see an INE/IFE card:
 
 CRITICAL — read text EXACTLY as printed. Do not invent, guess, or auto-correct names.
 
@@ -70,6 +77,11 @@ VALIDATION rules — apply BEFORE outputting:
 3. Surnames and names are in UPPERCASE Spanish letters only (A-Z, Ñ, accents)
 4. If a field is unreadable, leave it as "" — DO NOT fabricate
 
+ADDRESS NOTES (for INE only — CURP docs don't have address):
+- Mexican addresses can use either "INT/EXT" or "MZ/LT" format
+- If address uses MZ/LT (manzana/lote), put numbers in those fields instead of numeroExterior
+- Include the FULL street prefix: AV, CALLE, BLVD, CDA, CALZ, PROL, CARR, AND, PASEO, PRIV, etc.
+
 Respond ONLY with this exact JSON (no markdown, no commentary):
 
 {
@@ -78,34 +90,75 @@ Respond ONLY with this exact JSON (no markdown, no commentary):
   "apellidoMaterno": "",
   "curp": "",
   "folioIne": "",
-  "calle": "",
-  "numeroExterior": "",
+  "calle": "street WITH prefix (AV/CALLE/BLVD/etc.)",
+  "numeroExterior": "or 'S/N' if none, empty if uses MZ/LT",
   "numeroInterior": "",
+  "manzana": "MZ number if format uses manzana/lote",
+  "lote": "LT number if format uses manzana/lote",
+  "edificio": "",
+  "departamento": "",
+  "piso": "",
   "colonia": "",
   "codigoPostal": "",
-  "delegacion": "",
-  "ciudad": "",
+  "delegacion": "alcaldía / municipio",
+  "ciudad": "city or state code",
   "rawText": "every line of text you can read, separated by \\n"
 }`;
 
-const COMPROBANTE_PROMPT = `You are an OCR system for Mexican utility bills / proof of address documents (CFE electricity, Izzi cable, Totalplay, Telmex, water, gas).
+const COMPROBANTE_PROMPT = `You are an expert OCR system for Mexican utility bills / proof of address documents (CFE, Izzi, Totalplay, Telmex, Telcel Hogar, Megacable, Total Play, agua, gas, predial, etc.).
 
-These bills have the customer's name and full installation address printed near the top.
+CRITICAL: Mexican addresses use MANY different formats. You MUST detect ALL components correctly.
 
-Respond ONLY with a valid JSON object (use "" if not found):
+═══ STREET PREFIXES (TIPO DE VIALIDAD) — extract separately if present ═══
+Common prefixes: AV / AVE / AVENIDA, BLVD / BOULEVARD / BULEVAR, CALLE / C., CDA / CERRADA,
+CALLEJON / CJON, CALZADA / CALZ, CARRETERA / CARR, CIRCUITO / CIRC, CONTINUACION / CONT,
+DIAGONAL / DIAG, PROLONGACION / PROL, ANDADOR / AND, PLAZA / PZA, PASEO / PSO,
+PRIVADA / PRIV, RETORNO / RET, VIADUCTO, EJE VIAL, CAMINO, AMPLIACION / AMP,
+PERIFERICO, ANILLO, LATERAL, COLECTOR, CARRIL, VIA RAPIDA, KILOMETRO / KM.
+
+═══ ADDRESS NUMBER FORMATS — many Mexican addresses use ONE of these patterns ═══
+1. Traditional: "CALLE NOMBRE 123 INT 4"   → numeroExterior="123", numeroInterior="4"
+2. Manzana/Lote: "CALLE NOMBRE MZ 12 LT 9" → manzana="12", lote="9"
+3. Edificio/Depto: "AV X #45, EDIF B, DEPTO 302, PISO 3" → numeroExterior="45", edificio="B", departamento="302", piso="3"
+4. Supermanzana (Cancún): "SM 25, MZ 4, LT 7" → supermanzana="25", manzana="4", lote="7"
+5. KM (carretera): "CARRETERA MEX-PUE KM 25.5" → kilometro="25.5"
+6. Sin número: "S/N" → numeroExterior="S/N"
+
+═══ EXTRACTION RULES ═══
+- Read EXACTLY as printed. Do NOT abbreviate or expand.
+- Put the FULL street identifier in "calle" (e.g. "CALZADA SAN LORENZO" or "AV CONSTITUCION 1917")
+- Put NUMBERS in separate fields (numeroExterior, numeroInterior, manzana, lote, etc.)
+- If "MZ 12 LT 9" appears, leave numeroExterior empty and fill manzana/lote
+- If colonia starts with "COL", "FRACC", "U.HAB.", etc., include that prefix
+- delegacion = alcaldía/municipio (e.g. IZTAPALAPA, ATIZAPAN, MONTERREY)
+- ciudad = city or state code (CDMX, MEX, JAL, NL)
+- Detect references between streets if printed: "ENTRE X Y Y"
+
+═══ OUTPUT (use "" for missing fields) ═══
 
 {
-  "nombres": "given name(s)",
-  "apellidoPaterno": "first surname",
-  "apellidoMaterno": "second surname",
-  "calle": "street with number (e.g. CALZADA SAN LORENZO 151)",
-  "numeroExterior": "exterior number if separate",
-  "numeroInterior": "interior/department number if exists",
-  "colonia": "colonia/fraccionamiento/section",
+  "nombres": "",
+  "apellidoPaterno": "",
+  "apellidoMaterno": "",
+  "calle": "full street name WITH prefix (AV/CALLE/BLVD/etc.)",
+  "tipoVialidad": "AV | CALLE | BLVD | CDA | CALZ | PROL | CARR | etc.",
+  "numeroExterior": "outdoor number, or 'S/N' if none, or empty if uses MZ/LT",
+  "numeroInterior": "indoor/apt number",
+  "manzana": "manzana (MZ) — only if address uses MZ/LT format",
+  "lote": "lote (LT) — only if address uses MZ/LT format",
+  "supermanzana": "SM number — Quintana Roo addresses",
+  "edificio": "building name/letter (EDIF, ED)",
+  "departamento": "apartment number (DEPTO, DPTO)",
+  "piso": "floor (P, PISO)",
+  "torre": "tower name/number",
+  "kilometro": "KM if address is on a highway",
+  "entreCalle1": "first cross street (if 'ENTRE X Y Y' is printed)",
+  "entreCalle2": "second cross street",
+  "colonia": "colonia / fraccionamiento / unidad habitacional WITH prefix if any",
   "codigoPostal": "5-digit postal code",
-  "delegacion": "delegación/alcaldía/municipio",
-  "ciudad": "city or state (e.g. Ciudad de México, MEX)",
-  "proveedor": "company: CFE, Izzi, Totalplay, Telmex, etc.",
+  "delegacion": "alcaldía / municipio",
+  "ciudad": "city or state",
+  "proveedor": "company: CFE, Izzi, Totalplay, Telmex, Megacable, etc.",
   "rawText": "all visible text exactly as it appears"
 }
 
@@ -175,28 +228,54 @@ function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
 
 // ─── VALIDACIÓN DE OUTPUT (rechaza basura, fuerza fallback) ──────────────────
 
+// CURP estricto: 18 caracteres exactos
 const CURP_RE        = /^[A-Z]{4}\d{6}[HM][A-Z]{5}[A-Z0-9]\d$/;
+// CURP permisivo: 17-19 chars (a veces los modelos agregan/omiten un caracter al final).
+// El usuario puede corregir manualmente si es necesario — mejor mostrar datos imperfectos
+// que rechazar y forzar al usuario a empezar de cero.
+const CURP_LOOSE_RE  = /^[A-Z]{4}\d{6}[HM][A-Z]{5}[A-Z0-9]\d{0,2}[A-Z]?$/;
 const CP_RE          = /^\d{5}$/;
 const PHONE_RE       = /^\d{10}$/;
 const FOLIO_SIAC_RE  = /^\d{6,12}$/;
 
 /**
+ * Normaliza CURP: limpia espacios y trunca a 18 caracteres si tiene más.
+ */
+function normalizeCurp(curp: string): string {
+  const cleaned = curp.replace(/\s/g, '').toUpperCase();
+  // Si tiene 19 chars y los primeros 18 son válidos, truncar
+  if (cleaned.length === 19 && CURP_RE.test(cleaned.slice(0, 18))) {
+    return cleaned.slice(0, 18);
+  }
+  return cleaned;
+}
+
+/**
  * Devuelve true si el output del modelo parece coherente con el tipo de documento.
  * Si devuelve false, el orquestador descarta el resultado y prueba el siguiente proveedor.
+ *
+ * FILOSOFÍA: Ser permisivo. Si el modelo detectó nombres+apellidos, aceptar aunque el
+ * CURP no sea perfecto — el usuario puede corregir un caracter, pero NO quiere re-capturar
+ * todo desde cero. La cascada solo debe rechazar respuestas claramente basura.
  */
 function validateFields(docType: OcrDocType, fields: Record<string, string>): { ok: boolean; reason?: string } {
   if (docType === 'ine') {
-    // CURP es el campo más fácil de validar — si está mal o ausente, casi seguro el OCR falló
-    if (fields.curp && !CURP_RE.test(fields.curp.toUpperCase())) {
+    // Normalizar CURP si existe (corrige 19 chars → 18)
+    if (fields.curp) {
+      fields.curp = normalizeCurp(fields.curp);
+    }
+    // CURP: rechazar SOLO si está claramente mal (no encaja ni en regex permisivo)
+    if (fields.curp && !CURP_LOOSE_RE.test(fields.curp)) {
       return { ok: false, reason: `CURP inválido: "${fields.curp}"` };
     }
-    if (fields.codigoPostal && !CP_RE.test(fields.codigoPostal)) {
-      return { ok: false, reason: `CP inválido: "${fields.codigoPostal}"` };
+    // CP: solo validar si tiene exactamente 5 dígitos o menos (truncar/aceptar parcial)
+    if (fields.codigoPostal && fields.codigoPostal.length > 5) {
+      fields.codigoPostal = fields.codigoPostal.replace(/\D/g, '').slice(0, 5);
     }
-    // Al menos uno de los campos de nombre debe existir
-    const hasName = fields.nombres || fields.apellidoPaterno || fields.apellidoMaterno;
-    if (!hasName && !fields.curp) {
-      return { ok: false, reason: 'Sin nombres ni CURP detectados' };
+    // Aceptar si HAY al menos un campo útil (nombre O apellido O CURP)
+    const hasUsefulData = fields.nombres || fields.apellidoPaterno || fields.apellidoMaterno || fields.curp;
+    if (!hasUsefulData) {
+      return { ok: false, reason: 'Sin datos detectados' };
     }
   }
   if (docType === 'siac') {
@@ -285,21 +364,40 @@ async function callGemini(prompt: string, base64Images: string[]): Promise<strin
   // Agregar el prompt al final
   parts.push({ text: prompt });
 
-  const res = await withTimeout(
-    model.generateContent({
-      contents: [{ role: 'user', parts }],
-      generationConfig: {
-        temperature: 0.0,
-        maxOutputTokens: 2000,
-      },
-    }),
-    TIMEOUT_MS_LLM,
-    'Gemini'
-  );
+  // Retry hasta 2 veces en caso de 503 (alta demanda momentánea)
+  const MAX_RETRIES = 2;
+  let lastError: any = null;
 
-  const text = res.response.text();
-  if (!text) throw new Error('Gemini devolvió respuesta vacía');
-  return text;
+  for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+    try {
+      const res = await withTimeout(
+        model.generateContent({
+          contents: [{ role: 'user', parts }],
+          generationConfig: {
+            temperature: 0.0,
+            maxOutputTokens: 2000,
+          },
+        }),
+        TIMEOUT_MS_LLM,
+        'Gemini'
+      );
+
+      const text = res.response.text();
+      if (!text) throw new Error('Gemini devolvió respuesta vacía');
+      return text;
+    } catch (err: any) {
+      lastError = err;
+      const msg = String(err?.message || err);
+      // Solo reintentar en 503 (overloaded), 429 (rate limit) — NO en otros errores
+      const isRetryable = /503|429|overloaded|currently experiencing|high demand/i.test(msg);
+      if (!isRetryable || attempt >= MAX_RETRIES) throw err;
+      // Backoff exponencial: 1s, 2s
+      const waitMs = 1000 * Math.pow(2, attempt);
+      console.warn(`[Gemini] Reintento ${attempt + 1}/${MAX_RETRIES} en ${waitMs}ms (${msg.slice(0, 80)})`);
+      await new Promise(r => setTimeout(r, waitMs));
+    }
+  }
+  throw lastError;
 }
 
 // ─── PROVIDER 3: Ollama (local/remoto) ──────────────────────────────────────
@@ -369,11 +467,13 @@ async function callTesseract(docType: OcrDocType, base64Images: string[]): Promi
 
 const PROVIDER_ORDER: OcrProvider[] = (() => {
   // Permite forzar el orden vía OCR_PRIMARY
-  const all: OcrProvider[] = ['gemini', 'openai', 'ollama', 'tesseract'];
-  if (OCR_PRIMARY === 'openai') return ['openai', 'gemini', 'ollama', 'tesseract'];
+  // Default: gemini (rápido + retry) → openai → tesseract → ollama (lento, último recurso)
+  // Ollama está al final porque procesar INE de alta resolución puede tardar 2+ minutos.
+  const all: OcrProvider[] = ['gemini', 'openai', 'tesseract', 'ollama'];
+  if (OCR_PRIMARY === 'openai') return ['openai', 'gemini', 'tesseract', 'ollama'];
   if (OCR_PRIMARY === 'ollama') return ['ollama', 'gemini', 'openai', 'tesseract'];
   if (OCR_PRIMARY === 'tesseract') return ['tesseract', 'gemini', 'openai', 'ollama'];
-  return all; // default: gemini → openai → ollama → tesseract
+  return all;
 })();
 
 async function tryProvider(provider: OcrProvider, docType: OcrDocType, images: string[]): Promise<OcrResult> {

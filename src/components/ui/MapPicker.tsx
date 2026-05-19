@@ -7,6 +7,8 @@ interface MapPickerProps {
   coords: string;
   onCoordsChange: (coords: string) => void;
   searchAddress?: string; // auto-search this address when provided
+  // Callback opcional: cuando se geolocaliza una dirección, devuelve calles cercanas para auto-rellenar entrecalles
+  onNearbyStreets?: (streets: { entrecalle1: string; entrecalle2: string }) => void;
 }
 
 function parseCoords(s: string): { lat: number; lng: number } | null {
@@ -40,7 +42,7 @@ function ClickHandler({ onClick }: { onClick: (lng: number, lat: number) => void
   return null;
 }
 
-export function MapPicker({ coords, onCoordsChange, searchAddress }: MapPickerProps) {
+export function MapPicker({ coords, onCoordsChange, searchAddress, onNearbyStreets }: MapPickerProps) {
   const initial = parseCoords(coords) ?? { lat: 19.4326, lng: -99.1332 };
   const [position, setPosition] = useState(initial);
   const [searching, setSearching] = useState(false);
@@ -67,16 +69,54 @@ export function MapPicker({ coords, onCoordsChange, searchAddress }: MapPickerPr
     setError('');
     try {
       const q = encodeURIComponent(query + ', México');
-      const res = await fetch(`https://nominatim.openstreetmap.org/search?q=${q}&format=json&limit=1&countrycodes=mx`, {
+      const res = await fetch(`https://nominatim.openstreetmap.org/search?q=${q}&format=json&limit=1&countrycodes=mx&addressdetails=1`, {
         headers: { 'Accept-Language': 'es' },
       });
       const data = await res.json();
       if (!data.length) { setError('No se encontró la dirección — verifica los campos'); return; }
-      updateCoords(parseFloat(data[0].lat), parseFloat(data[0].lon));
+      const lat = parseFloat(data[0].lat);
+      const lon = parseFloat(data[0].lon);
+      updateCoords(lat, lon);
+      // Buscar entrecalles cercanas si el padre las quiere
+      if (onNearbyStreets) {
+        await findNearbyStreets(lat, lon);
+      }
     } catch {
       setError('Error al buscar la dirección');
     } finally {
       setSearching(false);
+    }
+  };
+
+  // Reverse geocoding: encuentra las 2 calles más cercanas como entrecalles
+  const findNearbyStreets = async (lat: number, lng: number) => {
+    if (!onNearbyStreets) return;
+    try {
+      // Overpass API: busca segmentos de calle dentro de 100 metros
+      const overpassQuery = `[out:json][timeout:10];way(around:80,${lat},${lng})["highway"]["name"];out body 6;`;
+      const url = `https://overpass-api.de/api/interpreter?data=${encodeURIComponent(overpassQuery)}`;
+      const res = await fetch(url);
+      if (!res.ok) return;
+      const data = await res.json();
+      // Extraer nombres únicos
+      const names: string[] = [];
+      const seen = new Set<string>();
+      for (const el of (data.elements || [])) {
+        const name = el?.tags?.name;
+        if (name && !seen.has(name)) {
+          seen.add(name);
+          names.push(name);
+          if (names.length >= 2) break;
+        }
+      }
+      if (names.length > 0) {
+        onNearbyStreets({
+          entrecalle1: names[0] || '',
+          entrecalle2: names[1] || '',
+        });
+      }
+    } catch (e) {
+      // Silencioso — entrecalles es opcional
     }
   };
 

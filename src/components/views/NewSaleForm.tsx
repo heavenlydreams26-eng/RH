@@ -19,6 +19,7 @@ interface CustomerCaptureData {
   folioSiac?: string;
   servicioSiac?: string;
   capturaSiac?: string;
+  capturaSiacPendiente?: boolean;
   tipoCliente: ClientType;
   tipoServicio: ServiceSegment;
   categoriaProducto: ProductCategory;
@@ -41,8 +42,18 @@ interface CustomerCaptureData {
   mismaDireccionIne: boolean;
   comprobanteDomicilio?: string;
   calle: string;
+  tipoVialidad?: string;
   numeroExterior: string;
   numeroInterior?: string;
+  // Formatos alternativos (MZ/LT, edificio, supermanzana)
+  manzana?: string;
+  lote?: string;
+  supermanzana?: string;
+  edificio?: string;
+  departamento?: string;
+  piso?: string;
+  torre?: string;
+  kilometro?: string;
   codigoPostal: string;
   colonia: string;
   ciudad: string;
@@ -489,8 +500,19 @@ export default function NewSaleForm({ onBack }: { onBack: () => void }) {
             }
           };
           tryFill('calle', f.calle);
+          tryFill('tipoVialidad', f.tipoVialidad);
           tryFill('numeroExterior', f.numeroExterior);
           tryFill('numeroInterior', f.numeroInterior);
+          tryFill('manzana', f.manzana);
+          tryFill('lote', f.lote);
+          tryFill('supermanzana', f.supermanzana);
+          tryFill('edificio', f.edificio);
+          tryFill('departamento', f.departamento);
+          tryFill('piso', f.piso);
+          tryFill('torre', f.torre);
+          tryFill('kilometro', f.kilometro);
+          tryFill('entrecalle1', f.entreCalle1);
+          tryFill('entrecalle2', f.entreCalle2);
           tryFill('colonia', f.colonia);
           tryFill('codigoPostal', f.codigoPostal);
           tryFill('delegacion', f.delegacion);
@@ -692,8 +714,20 @@ const exportToPDF = async () => {
       
       // 3. Export PDF
       await exportToPDF();
-      
-      toast.success('Venta registrada con éxito en el sistema.');
+
+      // Alertar al usuario sobre documentos pendientes
+      const pendientes: string[] = [];
+      if (form.tipoCliente === 'portado' && form.anexoPendiente) pendientes.push('Anexo de Portabilidad');
+      if (form.capturaSiacPendiente) pendientes.push('Captura SIAC');
+
+      if (pendientes.length > 0) {
+        toast.success(
+          `Venta registrada. ⚠️ Pendiente subir: ${pendientes.join(' y ')} desde el módulo Documentación.`,
+          { duration: 8000 }
+        );
+      } else {
+        toast.success('Venta registrada con éxito en el sistema.');
+      }
       onBack();
     } catch (err) {
       console.error('Error al guardar la venta:', err);
@@ -963,7 +997,7 @@ const exportToPDF = async () => {
                   {/* Carrier detectado */}
                   {carrierInfo.telefonoTitular && (
                     <p className="text-[11px] text-cyan-400 mt-1 flex items-center gap-1.5">
-                      <Phone className="w-3 h-3" /> Operadora detectada: <strong>{carrierInfo.telefonoTitular}</strong>
+                      <Phone className="w-3 h-3" /> Zona: <strong>{carrierInfo.telefonoTitular}</strong>
                     </p>
                   )}
                   {/* Duplicados detectados */}
@@ -1028,7 +1062,7 @@ const exportToPDF = async () => {
                   )}
                   {carrierInfo.telefonoReferencia && (
                     <p className="text-[11px] text-cyan-400 mt-1 flex items-center gap-1.5">
-                      <Phone className="w-3 h-3" /> Operadora: <strong>{carrierInfo.telefonoReferencia}</strong>
+                      <Phone className="w-3 h-3" /> Zona: <strong>{carrierInfo.telefonoReferencia}</strong>
                     </p>
                   )}
                   {dupCheck.telefonoReferencia && dupCheck.telefonoReferencia.length > 0 && (
@@ -1148,27 +1182,119 @@ const exportToPDF = async () => {
                 )}
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
+              <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
+                <div className="md:col-span-1">
+                  <label className="block text-sm font-medium text-slate-400 mb-1.5">Tipo Vialidad</label>
+                  <select
+                    className="w-full bg-slate-950/80 border border-white/10 rounded-xl p-3 text-white focus:ring-1 focus:ring-blue-500"
+                    value={form.tipoVialidad || ''}
+                    onChange={e => updateForm({ tipoVialidad: e.target.value })}
+                  >
+                    <option value="">— Selecciona —</option>
+                    <option value="CALLE">CALLE</option>
+                    <option value="AV">AVENIDA (AV)</option>
+                    <option value="BLVD">BOULEVARD (BLVD)</option>
+                    <option value="CDA">CERRADA (CDA)</option>
+                    <option value="CALZ">CALZADA (CALZ)</option>
+                    <option value="CARR">CARRETERA (CARR)</option>
+                    <option value="PROL">PROLONGACIÓN (PROL)</option>
+                    <option value="PRIV">PRIVADA (PRIV)</option>
+                    <option value="CIRC">CIRCUITO (CIRC)</option>
+                    <option value="DIAG">DIAGONAL (DIAG)</option>
+                    <option value="AND">ANDADOR (AND)</option>
+                    <option value="PASEO">PASEO</option>
+                    <option value="PLAZA">PLAZA (PZA)</option>
+                    <option value="RET">RETORNO (RET)</option>
+                    <option value="EJE">EJE VIAL</option>
+                    <option value="VIAD">VIADUCTO</option>
+                    <option value="CALLEJON">CALLEJÓN (CJON)</option>
+                    <option value="CONT">CONTINUACIÓN</option>
+                    <option value="AMP">AMPLIACIÓN (AMP)</option>
+                    <option value="PERIFERICO">PERIFÉRICO</option>
+                    <option value="ANILLO">ANILLO</option>
+                    <option value="LATERAL">LATERAL</option>
+                    <option value="CAMINO">CAMINO</option>
+                    <option value="KM">KILÓMETRO (KM)</option>
+                  </select>
+                </div>
                 <div className="md:col-span-2">
-                  <label className="block text-sm font-medium text-slate-400 mb-1.5">Calle</label>
-                  <MatrixInput type="text" className="w-full bg-slate-950/80 border border-white/10 rounded-xl p-3 text-white focus:ring-1 focus:ring-blue-500" 
+                  <label className="block text-sm font-medium text-slate-400 mb-1.5">Calle / Nombre vialidad</label>
+                  <MatrixInput type="text" className="w-full bg-slate-950/80 border border-white/10 rounded-xl p-3 text-white focus:ring-1 focus:ring-blue-500"
+                    placeholder="Ej. CONSTITUCION 1917, SAN LORENZO"
                     value={form.calle || ''} onChange={e => updateForm({ calle: e.target.value })} />
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-slate-400 mb-1.5">C.P.</label>
-                  <MatrixInput type="text" className="w-full bg-slate-950/80 border border-white/10 rounded-xl p-3 text-white focus:ring-1 focus:ring-blue-500" 
-                    value={form.codigoPostal || ''} onChange={e => updateForm({ codigoPostal: e.target.value })} />
+                  <MatrixInput type="text" maxLength={5} className="w-full bg-slate-950/80 border border-white/10 rounded-xl p-3 text-white focus:ring-1 focus:ring-blue-500"
+                    value={form.codigoPostal || ''} onChange={e => updateForm({ codigoPostal: e.target.value.replace(/\D/g,'').slice(0,5) })} />
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-slate-400 mb-1.5">No. Exterior</label>
-                  <MatrixInput type="text" className="w-full bg-slate-950/80 border border-white/10 rounded-xl p-3 text-white focus:ring-1 focus:ring-blue-500" 
+                  <MatrixInput type="text" className="w-full bg-slate-950/80 border border-white/10 rounded-xl p-3 text-white focus:ring-1 focus:ring-blue-500"
+                    placeholder="123 o S/N"
                     value={form.numeroExterior || ''} onChange={e => updateForm({ numeroExterior: e.target.value })} />
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-slate-400 mb-1.5">No. Interior</label>
-                  <MatrixInput type="text" className="w-full bg-slate-950/80 border border-white/10 rounded-xl p-3 text-white focus:ring-1 focus:ring-blue-500" 
+                  <MatrixInput type="text" className="w-full bg-slate-950/80 border border-white/10 rounded-xl p-3 text-white focus:ring-1 focus:ring-blue-500"
+                    placeholder="4, A"
                     value={form.numeroInterior || ''} onChange={e => updateForm({ numeroInterior: e.target.value })} />
                 </div>
+                <div>
+                  <label className="block text-sm font-medium text-slate-400 mb-1.5">Manzana (MZ)</label>
+                  <MatrixInput type="text" className="w-full bg-slate-950/80 border border-white/10 rounded-xl p-3 text-white focus:ring-1 focus:ring-blue-500"
+                    placeholder="Si aplica"
+                    value={form.manzana || ''} onChange={e => updateForm({ manzana: e.target.value })} />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-slate-400 mb-1.5">Lote (LT)</label>
+                  <MatrixInput type="text" className="w-full bg-slate-950/80 border border-white/10 rounded-xl p-3 text-white focus:ring-1 focus:ring-blue-500"
+                    placeholder="Si aplica"
+                    value={form.lote || ''} onChange={e => updateForm({ lote: e.target.value })} />
+                </div>
+                <details className="md:col-span-4 bg-slate-900/40 border border-white/5 rounded-xl">
+                  <summary className="cursor-pointer p-3 text-sm font-medium text-slate-300 hover:text-white select-none">
+                    + Más detalles de dirección (Edificio, Depto, Piso, SM, KM)
+                  </summary>
+                  <div className="grid grid-cols-1 md:grid-cols-4 gap-4 p-3 pt-0">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-400 mb-1">Edificio</label>
+                      <MatrixInput type="text" className="w-full bg-slate-950/80 border border-white/10 rounded-xl p-2.5 text-white focus:ring-1 focus:ring-blue-500 text-sm"
+                        placeholder="A, B, Torre 1"
+                        value={form.edificio || ''} onChange={e => updateForm({ edificio: e.target.value })} />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-400 mb-1">Departamento</label>
+                      <MatrixInput type="text" className="w-full bg-slate-950/80 border border-white/10 rounded-xl p-2.5 text-white focus:ring-1 focus:ring-blue-500 text-sm"
+                        placeholder="302"
+                        value={form.departamento || ''} onChange={e => updateForm({ departamento: e.target.value })} />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-400 mb-1">Piso</label>
+                      <MatrixInput type="text" className="w-full bg-slate-950/80 border border-white/10 rounded-xl p-2.5 text-white focus:ring-1 focus:ring-blue-500 text-sm"
+                        placeholder="3"
+                        value={form.piso || ''} onChange={e => updateForm({ piso: e.target.value })} />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-400 mb-1">Torre</label>
+                      <MatrixInput type="text" className="w-full bg-slate-950/80 border border-white/10 rounded-xl p-2.5 text-white focus:ring-1 focus:ring-blue-500 text-sm"
+                        placeholder="Torre A, Norte"
+                        value={form.torre || ''} onChange={e => updateForm({ torre: e.target.value })} />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-400 mb-1">Supermanzana (SM)</label>
+                      <MatrixInput type="text" className="w-full bg-slate-950/80 border border-white/10 rounded-xl p-2.5 text-white focus:ring-1 focus:ring-blue-500 text-sm"
+                        placeholder="QROO"
+                        value={form.supermanzana || ''} onChange={e => updateForm({ supermanzana: e.target.value })} />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-400 mb-1">Kilómetro (KM)</label>
+                      <MatrixInput type="text" className="w-full bg-slate-950/80 border border-white/10 rounded-xl p-2.5 text-white focus:ring-1 focus:ring-blue-500 text-sm"
+                        placeholder="KM 25.5"
+                        value={form.kilometro || ''} onChange={e => updateForm({ kilometro: e.target.value })} />
+                    </div>
+                  </div>
+                </details>
                 <div>
                   <label className="block text-sm font-medium text-slate-400 mb-1.5">Colonia</label>
                   <MatrixInput type="text" className="w-full bg-slate-950/80 border border-white/10 rounded-xl p-3 text-white focus:ring-1 focus:ring-blue-500" 
@@ -1206,7 +1332,24 @@ const exportToPDF = async () => {
                 <MapPicker
                   coords={form.coordenadas || ''}
                   onCoordsChange={c => updateForm({ coordenadas: c })}
-                  searchAddress={[form.calle, form.colonia, form.delegacion, form.ciudad].filter(Boolean).join(', ')}
+                  searchAddress={[
+                    form.calle,
+                    form.numeroExterior,
+                    form.colonia,
+                    form.codigoPostal,
+                    form.delegacion,
+                    form.ciudad,
+                  ].filter(Boolean).join(', ')}
+                  onNearbyStreets={({ entrecalle1, entrecalle2 }) => {
+                    // Solo autorellenar si están vacíos (no sobrescribir lo que el usuario escribió)
+                    const updates: any = {};
+                    if (!form.entrecalle1 && entrecalle1) updates.entrecalle1 = entrecalle1;
+                    if (!form.entrecalle2 && entrecalle2) updates.entrecalle2 = entrecalle2;
+                    if (Object.keys(updates).length > 0) {
+                      updateForm(updates);
+                      toast.success(`✓ Entrecalles autocompletadas: ${entrecalle1}${entrecalle2 ? ' / ' + entrecalle2 : ''}`, { duration: 4000 });
+                    }
+                  }}
                 />
               </div>
             </div>
@@ -1556,9 +1699,12 @@ const exportToPDF = async () => {
                     )}
                     {carrierInfo.numeroAPortar && (
                       <p className="text-[11px] text-cyan-400 mt-1 flex items-center gap-1.5">
-                        <Phone className="w-3 h-3" /> Operadora origen: <strong>{carrierInfo.numeroAPortar}</strong>
+                        <Phone className="w-3 h-3" /> Zona: <strong>{carrierInfo.numeroAPortar}</strong>
                       </p>
                     )}
+                    <p className="text-[10px] text-amber-300/70 mt-1 italic">
+                      ⓘ Por portabilidad numérica MX, la operadora actual puede ser distinta. Confírmala con el cliente.
+                    </p>
                     {dupCheck.numeroAPortar && dupCheck.numeroAPortar.length > 0 && (
                       <div className={cn(
                         "mt-2 p-2 rounded-lg border text-xs",
@@ -1592,19 +1738,6 @@ const exportToPDF = async () => {
                       <option value="Telmex">Telmex (Cambio de domicilio)</option>
                       <option value="Otro">Otro</option>
                     </select>
-                    {carrierInfo.numeroAPortar && !form.companiaActual && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const detected = carrierInfo.numeroAPortar;
-                          const match = ['Telcel','AT&T','Movistar','Bait','Unefon'].find(c => detected.includes(c));
-                          if (match) updateForm({ companiaActual: match });
-                        }}
-                        className="mt-1 text-[10px] text-cyan-400 underline hover:text-cyan-300"
-                      >
-                        Usar detectada: {carrierInfo.numeroAPortar}
-                      </button>
-                    )}
                   </div>
                   <div>
                     <label className="block text-sm font-medium text-slate-400 mb-1.5">NIP de Portabilidad</label>
@@ -1612,13 +1745,13 @@ const exportToPDF = async () => {
                       value={form.nip || ''} onChange={e => updateForm({ nip: e.target.value })} placeholder="1234" />
                   </div>
                 </div>
-                <div className="mt-4 pt-4 border-t border-white/10">
+                <div className="mt-4 pt-4 border-t border-white/10 space-y-3">
                   {/* Uploader de foto/PDF del Anexo de Portabilidad firmado */}
-                  <label className="block text-sm font-medium text-white mb-2 flex items-center gap-2">
+                  <label className="block text-sm font-medium text-white flex items-center gap-2">
                     <Upload className="w-4 h-4 text-blue-400" />
                     Subir Anexo de Portabilidad (foto o PDF)
                   </label>
-                  <p className="text-xs text-slate-400 mb-3">
+                  <p className="text-xs text-slate-400">
                     Sube una foto clara o PDF escaneado del Anexo de Portabilidad firmado por el cliente.
                   </p>
                   {form.anexoPortabilidad ? (
@@ -1637,10 +1770,16 @@ const exportToPDF = async () => {
                       </button>
                     </div>
                   ) : (
-                    <label className="border-2 border-dashed border-blue-500/30 bg-blue-500/5 hover:bg-blue-500/10 rounded-xl p-5 text-center cursor-pointer flex flex-col items-center gap-2 transition-colors">
+                    <label className={cn(
+                      "border-2 border-dashed rounded-xl p-5 text-center cursor-pointer flex flex-col items-center gap-2 transition-colors",
+                      form.anexoPendiente
+                        ? 'border-slate-700 bg-slate-800/50 opacity-40 cursor-not-allowed'
+                        : 'border-blue-500/30 bg-blue-500/5 hover:bg-blue-500/10'
+                    )}>
                       <input
                         type="file"
                         accept="image/*,application/pdf"
+                        disabled={form.anexoPendiente}
                         className="hidden"
                         onChange={e => {
                           const file = e.target.files?.[0];
@@ -1650,6 +1789,7 @@ const exportToPDF = async () => {
                             updateForm({
                               anexoPortabilidad: reader.result as string,
                               anexoFileName: file.name,
+                              anexoPendiente: false,
                             });
                             toast.success(`✓ Anexo "${file.name}" cargado`);
                           };
@@ -1664,6 +1804,24 @@ const exportToPDF = async () => {
                         JPG, PNG o PDF · El anexo debe estar firmado por el cliente
                       </p>
                     </label>
+                  )}
+
+                  {/* Checkbox "Subir más tarde" */}
+                  <div className="flex items-center gap-3 bg-slate-900/60 border border-amber-500/30 rounded-xl p-3">
+                    <AnimatedCheckbox
+                      checked={form.anexoPendiente || false}
+                      onChange={(checked) => {
+                        updateForm({ anexoPendiente: checked });
+                        if (checked) updateForm({ anexoPortabilidad: undefined, anexoFileName: undefined });
+                      }}
+                      label="Subir anexo más tarde desde Documentación"
+                    />
+                  </div>
+                  {form.anexoPendiente && (
+                    <div className="text-[11px] text-amber-300/80 bg-amber-500/10 border border-amber-500/20 rounded-lg p-2 flex items-start gap-2">
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                      <span>El anexo quedará pendiente. Puedes subirlo después desde el módulo <strong>Documentación</strong>.</span>
+                    </div>
                   )}
                 </div>
               </div>
@@ -1690,8 +1848,8 @@ const exportToPDF = async () => {
                       setError('El Número a Portar debe tener exactamente 10 dígitos.');
                       return;
                     }
-                    if (!form.anexoPortabilidad) {
-                      setError('Sube el Anexo de Portabilidad (foto o PDF) firmado por el cliente.');
+                    if (!form.anexoPortabilidad && !form.anexoPendiente) {
+                      setError('Sube el Anexo de Portabilidad o marca "Subir más tarde desde Documentación".');
                       return;
                     }
                   }
@@ -1923,18 +2081,46 @@ const exportToPDF = async () => {
               )}
 
               {/* Validación SIAC — sube captura y compara contra contrato */}
-              <SiacValidator
-                contract={{
-                  nombres: form.nombres,
-                  apellidoPaterno: form.apellidoPaterno,
-                  apellidoMaterno: form.apellidoMaterno,
-                  telefonoTitular: form.telefonoTitular,
-                  correo: form.correo,
-                }}
-                onValidated={({ folioSiac, servicio, image }) =>
-                  updateForm({ folioSiac, servicioSiac: servicio, capturaSiac: image })
-                }
-              />
+              {!form.capturaSiacPendiente && (
+                <SiacValidator
+                  contract={{
+                    nombres: form.nombres,
+                    apellidoPaterno: form.apellidoPaterno,
+                    apellidoMaterno: form.apellidoMaterno,
+                    telefonoTitular: form.telefonoTitular,
+                    correo: form.correo,
+                  }}
+                  onValidated={({ folioSiac, servicio, image }) =>
+                    updateForm({ folioSiac, servicioSiac: servicio, capturaSiac: image })
+                  }
+                />
+              )}
+
+              {/* Opción para subir captura SIAC más tarde */}
+              <div className="bg-slate-900/60 border border-amber-500/30 rounded-xl p-4 space-y-2">
+                <div className="flex items-center gap-3">
+                  <AnimatedCheckbox
+                    checked={form.capturaSiacPendiente || false}
+                    onChange={(checked) => {
+                      updateForm({ capturaSiacPendiente: checked });
+                      if (checked) {
+                        // Si marcan pendiente, limpia datos previos para que no haya confusión
+                        updateForm({ capturaSiac: undefined, folioSiac: undefined, servicioSiac: undefined });
+                      }
+                    }}
+                    label="Subir captura SIAC más tarde desde Documentación"
+                  />
+                </div>
+                {form.capturaSiacPendiente && (
+                  <div className="text-[11px] text-amber-300/80 bg-amber-500/10 border border-amber-500/20 rounded-lg p-2 flex items-start gap-2">
+                    <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                    <span>
+                      La captura SIAC quedará <strong>pendiente</strong>. La venta se guardará sin validación SIAC y
+                      podrás subir la captura después desde el módulo <strong>Documentación</strong> para activarla.
+                    </span>
+                  </div>
+                )}
+              </div>
 
               <button
                 onClick={handleSaveAndFinish}
