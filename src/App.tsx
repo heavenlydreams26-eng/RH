@@ -19,9 +19,9 @@ function clearSession() { try { localStorage.removeItem(SESSION_KEY); } catch {}
 function loadSession(): any | null { try { const s = localStorage.getItem(SESSION_KEY); return s ? JSON.parse(s) : null; } catch { return null; } }
 
 const REMEMBER_KEY = 'hd_remember';
-function saveRemember(u: string, p: string) { try { localStorage.setItem(REMEMBER_KEY, JSON.stringify({ u, p })); } catch {} }
+function saveRemember(u: string, _p: string) { try { localStorage.setItem(REMEMBER_KEY, JSON.stringify({ u })); } catch {} }
 function clearRemember() { try { localStorage.removeItem(REMEMBER_KEY); } catch {} }
-function loadRemember(): { u: string; p: string } | null { try { const s = localStorage.getItem(REMEMBER_KEY); return s ? JSON.parse(s) : null; } catch { return null; } }
+function loadRemember(): { u: string } | null { try { const s = localStorage.getItem(REMEMBER_KEY); return s ? JSON.parse(s) : null; } catch { return null; } }
 
 export default function App() {
   const [role, setRole] = useState<Role | null>(null);
@@ -54,7 +54,7 @@ export default function App() {
       if (av) setAvatarUrl(av);
     } else {
       const rem = loadRemember();
-      if (rem) { setUsername(rem.u); setPassword(rem.p); setRememberMe(true); }
+      if (rem) { setUsername(rem.u); setRememberMe(true); }
     }
     if (typeof window !== 'undefined' && window.PublicKeyCredential) {
       PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()
@@ -95,7 +95,7 @@ export default function App() {
       });
       const data = await r.json();
       if (!r.ok) { setError(data.error || 'Error al iniciar sesión.'); return; }
-      if (rememberMe) saveRemember(username, password); else clearRemember();
+      if (rememberMe) saveRemember(username, ''); else clearRemember();
       applyLogin(data);
     } catch {
       setError('No se pudo conectar al servidor.');
@@ -148,7 +148,7 @@ export default function App() {
     setAvatarUrl(null);
     setPendingRole(null);
     const rem = loadRemember();
-    if (rem) { setUsername(rem.u); setPassword(rem.p); setRememberMe(true); }
+    if (rem) { setUsername(rem.u); setRememberMe(true); }
     else { setUsername(''); setPassword(''); setRememberMe(false); }
   };
 

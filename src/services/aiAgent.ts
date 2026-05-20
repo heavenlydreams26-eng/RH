@@ -239,12 +239,12 @@ function extractDomicilio(text: string): {
     : upper;
 
   const colMatch = section.match(
-    /COL\.?\s*([A-ZÁÉÍÓÚÑ0-9 .]{2,40?})(?=\s*(?:\d{5}|C\.?P\.?|DEL|MUN|$))/,
+    /COL\.?\s*([A-ZÁÉÍÓÚÑ0-9 .]{2,40})(?=\s*(?:\d{5}|C\.?P\.?|DEL|MUN|$))/,
   );
   if (colMatch) result.colonia = colMatch[1].trim();
 
   const calleMatch = section.match(
-    /(?:CALLE|DOMICILIO)[:\s]*([A-ZÁÉÍÓÚÑ0-9 .]{3,50?}?)\s+(?:N[UÚ]M\.?|#|EXT\.?)?\s*(\d+[A-Z]?)/,
+    /(?:CALLE|DOMICILIO)[:\s]*([A-ZÁÉÍÓÚÑ0-9 .]{3,50}?)\s+(?:N[UÚ]M\.?|#|EXT\.?)?\s*(\d+[A-Z]?)/,
   );
   if (calleMatch) {
     result.calle = calleMatch[1].trim();
@@ -261,7 +261,7 @@ function extractDomicilio(text: string): {
   if (intMatch) result.numeroInterior = intMatch[1];
 
   const delMatch = section.match(
-    /(?:DEL\.?|MUN\.?|ALCALD[IÍ]A)\s+([A-ZÁÉÍÓÚÑ ]{3,40?})(?=\s*(?:\d|\n|CIUDAD|$))/,
+    /(?:DEL\.?|MUN\.?|ALCALD[IÍ]A)\s+([A-ZÁÉÍÓÚÑ ]{3,40})(?=\s*(?:\d|\n|CIUDAD|$))/,
   );
   if (delMatch) result.delegacion = delMatch[1].trim();
 

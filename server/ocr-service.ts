@@ -19,11 +19,14 @@ import { GoogleGenerativeAI } from '@google/generative-ai';
 import { runTesseractIne, runTesseractComprobante, runTesseractSiac } from './ocr-tesseract';
 import { convertPdfToImages } from './pdf-utils';
 
-const GEMINI_API_KEY   = process.env.GEMINI_API_KEY || '';
-const OPENAI_API_KEY    = process.env.OPENAI_API_KEY || '';
-const OLLAMA_URL        = process.env.OLLAMA_URL || '';
-const OLLAMA_API_KEY    = process.env.OLLAMA_API_KEY || '';
-const OCR_PRIMARY       = (process.env.OCR_PRIMARY || 'gemini').toLowerCase();
+import { Settings } from './db';
+
+// Dynamic API key resolution — checks Settings first, then env vars
+function getGeminiKey(): string { return Settings.get('gemini_api_key') || process.env.GEMINI_API_KEY || ''; }
+function getOpenaiKey(): string { return Settings.get('openai_api_key') || process.env.OPENAI_API_KEY || ''; }
+function getOllamaUrl(): string { return Settings.get('ollama_url') || process.env.OLLAMA_URL || ''; }
+function getOllamaKey(): string { return Settings.get('ollama_api_key') || process.env.OLLAMA_API_KEY || ''; }
+function getOcrPrimary(): string { return (Settings.get('ocr_primary') || process.env.OCR_PRIMARY || 'gemini').toLowerCase(); }
 
 const GEMINI_MODEL    = 'gemini-2.5-flash';
 const OPENAI_MODEL    = 'gpt-4o-mini';
@@ -273,7 +276,8 @@ function validateFields(docType: OcrDocType, fields: Record<string, string>): { 
 // ─── PROVIDER 1: GPT-4o-mini ─────────────────────────────────────────────────
 
 async function callOpenAi(prompt: string, base64Images: string[]): Promise<string> {
-  if (!OPENAI_API_KEY) throw new Error('OPENAI_API_KEY no configurada');
+  const apiKey = getOpenaiKey();
+  if (!apiKey) throw new Error('OPENAI_API_KEY no configurada');
 
   const imageBlocks = base64Images.map(b64 => {
     const mediaType = detectMediaType(b64);
@@ -289,7 +293,7 @@ async function callOpenAi(prompt: string, base64Images: string[]): Promise<strin
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'Authorization': `Bearer ${OPENAI_API_KEY}`,
+        'Authorization': `Bearer ${apiKey}`,
       },
       body: JSON.stringify({
         model: OPENAI_MODEL,
@@ -318,9 +322,10 @@ async function callOpenAi(prompt: string, base64Images: string[]): Promise<strin
 // ─── PROVIDER 2: Gemini 1.5 Pro ──────────────────────────────────────────────
 
 async function callGemini(prompt: string, base64Images: string[]): Promise<string> {
-  if (!GEMINI_API_KEY) throw new Error('GEMINI_API_KEY no configurada');
+  const apiKey = getGeminiKey();
+  if (!apiKey) throw new Error('GEMINI_API_KEY no configurada');
 
-  const genAI = new GoogleGenerativeAI(GEMINI_API_KEY);
+  const genAI = new GoogleGenerativeAI(apiKey);
   const model = genAI.getGenerativeModel({ model: GEMINI_MODEL });
 
   // Convertir base64 a formato que Gemini espera
@@ -360,7 +365,9 @@ async function callGemini(prompt: string, base64Images: string[]): Promise<strin
 // ─── PROVIDER 3: Ollama (local/remoto) ──────────────────────────────────────
 
 async function callOllama(prompt: string, base64Images: string[]): Promise<string> {
-  if (!OLLAMA_URL) throw new Error('OLLAMA_URL no configurada');
+  const ollamaUrl = getOllamaUrl();
+  const ollamaKey = getOllamaKey();
+  if (!ollamaUrl) throw new Error('OLLAMA_URL no configurada');
 
   // Ollama espera el base64 PURO (sin prefijo data:image/...;base64,)
   const imageBlocks = base64Images.map(b64 => stripDataUrl(b64));
@@ -377,11 +384,11 @@ async function callOllama(prompt: string, base64Images: string[]): Promise<strin
   };
 
   const res = await withTimeout(
-    fetch(`${OLLAMA_URL}/api/generate`, {
+    fetch(`${ollamaUrl}/api/generate`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        ...(OLLAMA_API_KEY && { 'Authorization': `Bearer ${OLLAMA_API_KEY}` }),
+        ...(ollamaKey && { 'Authorization': `Bearer ${ollamaKey}` }),
       },
       body: JSON.stringify(payload),
     }),
@@ -422,14 +429,14 @@ async function callTesseract(docType: OcrDocType, base64Images: string[]): Promi
 
 // ─── ORQUESTADOR CON FALLBACK ────────────────────────────────────────────────
 
-const PROVIDER_ORDER: OcrProvider[] = (() => {
-  // Permite forzar el orden vía OCR_PRIMARY
+function getProviderOrder(): OcrProvider[] {
+  const primary = getOcrPrimary();
   const all: OcrProvider[] = ['gemini', 'openai', 'ollama', 'tesseract'];
-  if (OCR_PRIMARY === 'openai') return ['openai', 'gemini', 'ollama', 'tesseract'];
-  if (OCR_PRIMARY === 'ollama') return ['ollama', 'gemini', 'openai', 'tesseract'];
-  if (OCR_PRIMARY === 'tesseract') return ['tesseract', 'gemini', 'openai', 'ollama'];
+  if (primary === 'openai') return ['openai', 'gemini', 'ollama', 'tesseract'];
+  if (primary === 'ollama') return ['ollama', 'gemini', 'openai', 'tesseract'];
+  if (primary === 'tesseract') return ['tesseract', 'gemini', 'openai', 'ollama'];
   return all; // default: gemini → openai → ollama → tesseract
-})();
+}
 
 async function tryProvider(provider: OcrProvider, docType: OcrDocType, images: string[]): Promise<OcrResult> {
   const t0 = Date.now();
@@ -476,10 +483,10 @@ export async function runOcrWithFallback(docType: OcrDocType, images: string | s
 
   const errors: string[] = [];
 
-  for (const provider of PROVIDER_ORDER) {
-    if (provider === 'gemini' && !GEMINI_API_KEY) { errors.push('gemini: sin API key'); continue; }
-    if (provider === 'openai' && !OPENAI_API_KEY) { errors.push('openai: sin API key'); continue; }
-    if (provider === 'ollama' && !OLLAMA_URL) { errors.push('ollama: sin URL configurada'); continue; }
+  for (const provider of getProviderOrder()) {
+    if (provider === 'gemini' && !getGeminiKey()) { errors.push('gemini: sin API key'); continue; }
+    if (provider === 'openai' && !getOpenaiKey()) { errors.push('openai: sin API key'); continue; }
+    if (provider === 'ollama' && !getOllamaUrl()) { errors.push('ollama: sin URL configurada'); continue; }
 
     try {
       const result = await tryProvider(provider, docType, imgs);
@@ -522,12 +529,12 @@ export async function runSiacOcr(images: string | string[]): Promise<OcrResult> 
 
 export async function checkOcrStatus() {
   return {
-    primary: PROVIDER_ORDER[0],
-    order: PROVIDER_ORDER,
+    primary: getProviderOrder()[0],
+    order: getProviderOrder(),
     providers: {
-      gemini:    { configured: !!GEMINI_API_KEY,   model: GEMINI_MODEL },
-      openai:    { configured: !!OPENAI_API_KEY,    model: OPENAI_MODEL },
-      ollama:    { configured: !!OLLAMA_URL,        model: OLLAMA_MODEL, url: OLLAMA_URL },
+      gemini:    { configured: !!getGeminiKey(),   model: GEMINI_MODEL },
+      openai:    { configured: !!getOpenaiKey(),    model: OPENAI_MODEL },
+      ollama:    { configured: !!getOllamaUrl(),   model: OLLAMA_MODEL, url: getOllamaUrl() },
       tesseract: { configured: true,                model: 'tesseract-spa (local)' },
     },
   };

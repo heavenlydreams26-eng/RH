@@ -9,6 +9,8 @@ export interface TgMessage {
   channel: 'telegram';
 }
 
+import { Settings } from './db';
+
 type Status = 'disconnected' | 'polling' | 'error';
 
 let botToken: string | null = null;
@@ -69,6 +71,8 @@ async function pollLoop(token: string, abort: AbortController) {
 
       for (const update of data.result ?? []) {
         lastUpdateId = update.update_id;
+        // Persist lastUpdateId to survive restarts
+        try { Settings.set('telegram_last_update_id', String(lastUpdateId)); } catch {}
         const msg = update.message;
         if (!msg?.text) continue;
 
@@ -113,7 +117,9 @@ export async function initTelegram(token: string): Promise<{ ok: boolean; botNam
   botToken = token;
   status = 'polling';
   lastError = null;
-  lastUpdateId = 0;
+  // Restore lastUpdateId from settings to avoid reprocessing old messages
+  const savedUpdateId = Settings.get('telegram_last_update_id');
+  lastUpdateId = savedUpdateId ? Number(savedUpdateId) : 0;
 
   pollingAbort = new AbortController();
   pollLoop(token, pollingAbort).catch(err => {

@@ -126,8 +126,8 @@ export async function sendWhatsAppMessage(phone: string, message: string) {
   if (!client || status !== 'connected') {
     throw new Error('WhatsApp no está conectado. Conecta primero escaneando el QR.');
   }
-  const cleaned = phone.replace(/\D/g, '');
-  const chatId = cleaned.includes('@') ? cleaned : `${cleaned}@c.us`;
+  // Check for @ BEFORE stripping non-digits
+  const chatId = phone.includes('@') ? phone : `${phone.replace(/\D/g, '')}@c.us`;
   const result = await client.sendMessage(chatId, message);
   return { ok: true, id: result.id?._serialized };
 }
