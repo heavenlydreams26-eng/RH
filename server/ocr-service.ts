@@ -36,7 +36,7 @@ const TIMEOUT_MS_LLM       = 45_000;  // 45s para GPT/Claude
 const TIMEOUT_MS_TESSERACT = 60_000;  // 60s para tesseract local
 
 export type OcrProvider = 'gemini' | 'openai' | 'ollama' | 'tesseract';
-export type OcrDocType  = 'ine' | 'comprobante' | 'siac';
+export type OcrDocType  = 'ine' | 'comprobante' | 'siac' | 'curp';
 
 export interface OcrResult {
   text: string;
@@ -138,10 +138,31 @@ Extract ONLY these fields. Respond with valid JSON (use "" if not found):
 
 Do NOT include explanations, markdown, or text outside the JSON.`;
 
+const CURP_PROMPT = `You are a precise OCR system for Mexican CURP (Clave Única de Registro de Población) documents.
+
+CRITICAL — read text EXACTLY as printed. Do not invent, guess, or auto-correct names or CURP characters.
+
+A CURP document contains:
+- "CLAVE" or "CURP" which is 18 characters: 4 letters, 6 numbers, H or M, 5 letters, 1 alphanumeric, 1 number
+- "NOMBRES" or "NOMBRE" (given names)
+- "PRIMER APELLIDO" or "APELLIDO PATERNO" (first surname)
+- "SEGUNDO APELLIDO" or "APELLIDO MATERNO" (second surname)
+
+Respond ONLY with this exact JSON (no markdown, no commentary):
+
+{
+  "nombres": "",
+  "apellidoPaterno": "",
+  "apellidoMaterno": "",
+  "curp": "",
+  "rawText": "every line of text you can read, separated by \\n"
+}`;
+
 const PROMPTS: Record<OcrDocType, string> = {
   ine: INE_PROMPT,
   comprobante: COMPROBANTE_PROMPT,
   siac: SIAC_PROMPT,
+  curp: CURP_PROMPT,
 };
 
 // ─── UTILS ───────────────────────────────────────────────────────────────────
@@ -268,6 +289,15 @@ function validateFields(docType: OcrDocType, fields: Record<string, string>): { 
   if (docType === 'comprobante') {
     if (fields.codigoPostal && !CP_RE.test(fields.codigoPostal)) {
       return { ok: false, reason: `CP inválido: "${fields.codigoPostal}"` };
+    }
+  }
+  if (docType === 'curp') {
+    if (fields.curp && !CURP_RE.test(fields.curp.toUpperCase())) {
+      return { ok: false, reason: `CURP inválido: "${fields.curp}"` };
+    }
+    const hasName = fields.nombres || fields.apellidoPaterno || fields.apellidoMaterno;
+    if (!hasName && !fields.curp) {
+      return { ok: false, reason: 'Sin nombres ni CURP detectados' };
     }
   }
   return { ok: true };
@@ -517,6 +547,10 @@ export async function runOcrWithFallback(docType: OcrDocType, images: string | s
 
 export async function runIneOcr(images: string | string[]): Promise<OcrResult> {
   return runOcrWithFallback('ine', images);
+}
+
+export async function runCurpOcr(images: string | string[]): Promise<OcrResult> {
+  return runOcrWithFallback('curp', images);
 }
 
 export async function runComprobanteOcr(images: string | string[]): Promise<OcrResult> {

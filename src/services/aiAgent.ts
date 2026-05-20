@@ -63,21 +63,35 @@ export async function runGoogleVision(
 
 export async function callVisionOCR(
   imageOrImages: string | string[],
+  docTypeOrProgress?: string | ((p: number) => void),
   onProgress?: (p: number) => void,
 ): Promise<VisionOCRResponse> {
-  if (onProgress) onProgress(10);
+  let docType: 'ine' | 'curp' | 'comprobante' | 'siac' = 'ine';
+  let progressFn = onProgress;
+
+  if (typeof docTypeOrProgress === 'function') {
+    progressFn = docTypeOrProgress;
+  } else if (typeof docTypeOrProgress === 'string') {
+    const dt = docTypeOrProgress.toLowerCase();
+    if (dt === 'curp' || dt === 'comprobante' || dt === 'siac') {
+      docType = dt;
+    }
+  }
+
+  if (progressFn) progressFn(10);
 
   const body = Array.isArray(imageOrImages)
     ? { images: imageOrImages }
     : { image: imageOrImages };
 
-  const response = await fetch('/api/vision/ocr', {
+  const endpoint = docType === 'ine' ? '/api/vision/ocr' : `/api/vision/${docType}`;
+  const response = await fetch(endpoint, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
 
-  if (onProgress) onProgress(80);
+  if (progressFn) progressFn(80);
 
   if (!response.ok) {
     const err = await response.json().catch(() => ({})) as any;
@@ -86,7 +100,7 @@ export async function callVisionOCR(
   }
 
   const data = await response.json() as VisionOCRResponse;
-  if (onProgress) onProgress(100);
+  if (progressFn) progressFn(100);
   return { text: data.text || '', fields: data.fields };
 }
 
@@ -300,11 +314,12 @@ export class CRM_AI_Agent {
 
   public async analyzeDocument(
     imageOrImages: string | string[],
-    _mimeType: string,
+    docTypeOrMime: string = 'ine',
     onProgress?: (p: number) => void,
   ): Promise<Partial<OcrResult> | null> {
     try {
-      const { text: rawText, fields } = await callVisionOCR(imageOrImages, onProgress);
+      const docType = ['curp', 'comprobante', 'siac'].includes(docTypeOrMime) ? docTypeOrMime : 'ine';
+      const { text: rawText, fields } = await callVisionOCR(imageOrImages, docType, onProgress);
 
       // Si Ollama devolvió campos estructurados, úsalos directamente
       if (fields && Object.keys(fields).length > 0) {

@@ -323,7 +323,7 @@ export default function NewSaleForm({ onBack }: { onBack: () => void }) {
     setIsOcrLoading(true);
     setOcrProgress(10);
     try {
-      const result = await aiAgent.analyzeDocument(imgs, 'image/png', setOcrProgress);
+      const result = await aiAgent.analyzeDocument(imgs, docType, setOcrProgress);
       const merged: Record<string, string> = {};
       if (result) {
         for (const [k, v] of Object.entries(result)) {
@@ -349,7 +349,7 @@ export default function NewSaleForm({ onBack }: { onBack: () => void }) {
   // NUEVO: OCR en background — NO bloquea la UI.
   // El usuario puede avanzar de paso mientras se procesa.
   // Smart merge: solo rellena campos VACÍOS (respeta lo que el usuario escribió).
-  const runOcrInBackground = (imgs: string[]) => {
+  const runOcrInBackground = (imgs: string[], type: 'ine' | 'curp' = 'ine') => {
     if (imgs.length === 0) return;
     setOcrBgStatus('running');
     setOcrBgMessage('Procesando documento con IA…');
@@ -358,7 +358,7 @@ export default function NewSaleForm({ onBack }: { onBack: () => void }) {
     // Disparamos sin await — corre en background
     (async () => {
       try {
-        const result = await aiAgent.analyzeDocument(imgs, 'image/png');
+        const result = await aiAgent.analyzeDocument(imgs, type);
         // Smart merge: usamos un setForm con función para acceder al estado MÁS RECIENTE
         // y solo rellenar campos vacíos (no sobrescribir lo que el usuario escribió)
         let filledCount = 0;
@@ -534,7 +534,7 @@ export default function NewSaleForm({ onBack }: { onBack: () => void }) {
       }
       toast.info('📸 Imagen cargada — la IA está extrayendo los datos en segundo plano. Puedes seguir avanzando.', { duration: 4000 });
       // Disparar OCR en background SIN await — no bloquea la UI
-      runOcrInBackground(imgsForOcr);
+      runOcrInBackground(imgsForOcr, slot === 'curp' ? 'curp' : 'ine');
     };
     reader.readAsDataURL(file);
     event.target.value = '';

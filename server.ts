@@ -5,7 +5,7 @@ import { fileURLToPath } from "url";
 import { randomUUID } from "crypto";
 import { initWhatsApp, getWhatsAppStatus, getWhatsAppQR, sendWhatsAppMessage, logoutWhatsApp, getRecentMessages } from "./server/whatsapp";
 import { initTelegram, stopTelegram, getTelegramStatus, getTelegramMessages, sendTelegramMessage, setTelegramMessageHandler, type TgMessage } from "./server/telegram";
-import { runIneOcr, runComprobanteOcr, runSiacOcr, checkOcrStatus } from "./server/ocr-service";
+import { runIneOcr, runCurpOcr, runComprobanteOcr, runSiacOcr, checkOcrStatus } from "./server/ocr-service";
 import db, {
   Users, Ventas, SiacRecords, Tickets, AuditLog, Settings,
   Referrals, Quotas, CommissionRules, PackageCatalog,
@@ -879,6 +879,15 @@ async function startServer() {
     if (imgs.length === 0) return res.status(400).json({ error: 'Falta image o images' });
     const result = await runIneOcr(imgs);
     console.log('[OCR-ine]', result.provider, `${result.durationMs}ms`, `${imgs.length}img`, JSON.stringify(result.fields));
+    res.json({ text: result.text, fields: result.fields, provider: result.provider, durationMs: result.durationMs, fallbackReason: result.fallbackReason });
+  }));
+
+  app.post("/api/vision/curp", wrap(async (req: any, res: any) => {
+    const { image, images } = req.body;
+    const imgs = Array.isArray(images) ? images.filter(Boolean) : (image ? [image] : []);
+    if (imgs.length === 0) return res.status(400).json({ error: 'Falta image o images' });
+    const result = await runCurpOcr(imgs);
+    console.log('[OCR-curp]', result.provider, `${result.durationMs}ms`, `${imgs.length}img`, JSON.stringify(result.fields));
     res.json({ text: result.text, fields: result.fields, provider: result.provider, durationMs: result.durationMs, fallbackReason: result.fallbackReason });
   }));
 
