@@ -1,110 +1,153 @@
-import React, { useState, useRef, useEffect } from 'react';
-import { ArrowLeft, Search, Filter, Download, Upload, MoreVertical, Edit, FileText, Database, ShieldAlert, Cpu } from 'lucide-react';
+import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
+import { ArrowLeft, Search, Filter, Download, Upload, Edit, Database, ShieldAlert, Cpu, Columns, Check, Loader2, X } from 'lucide-react';
 import { toast } from 'sonner';
-import { Loader2 } from 'lucide-react';
 
-export interface ClientData {
-  id: string;
-  name: string;
-  phone: string;
-  package: string;
-  status: string;
-  notes: string;
-  date: string;
-}
-
+const columnsConfig = [
+  { id: 'fecha_solicitud', label: 'FECHA DE CAPTURA' },
+  { id: 'asesor_nombre', label: 'ASESOR' },
+  { id: 'docs_status', label: 'DOCUMENTOS' },
+  { id: 'folio', label: 'FOLIO' },
+  { id: 'status', label: 'ESTATUS' },
+  { id: 'nombres', label: 'NOMBRE' },
+  { id: 'apellido_paterno', label: 'APELLIDO P.' },
+  { id: 'apellido_materno', label: 'APELLIDO M.' },
+  { id: 'curp', label: 'CURP' },
+  { id: 'folio_ine', label: 'FOLIO INE' },
+  { id: 'telefono_titular', label: 'TEL. TITULAR' },
+  { id: 'telefono_referencia', label: 'TEL. REFERENCIA' },
+  { id: 'correo', label: 'CORREO' },
+  { id: 'calle', label: 'CALLE' },
+  { id: 'numero_exterior', label: 'NUM EXT' },
+  { id: 'numero_interior', label: 'NUM INT' },
+  { id: 'codigo_postal', label: 'CP' },
+  { id: 'colonia', label: 'COLONIA' },
+  { id: 'ciudad', label: 'CIUDAD' },
+  { id: 'delegacion', label: 'MUNICIPIO' },
+  { id: 'entrecalle1', label: 'ENTRECALLE 1' },
+  { id: 'entrecalle2', label: 'ENTRECALLE 2' },
+  { id: 'coordenadas', label: 'COORDENADAS' },
+  { id: 'paquete_nombre', label: 'PAQUETE' },
+  { id: 'renta_mensual', label: 'RENTA MENSUAL' },
+  { id: 'tipo_cliente', label: 'TIPO CLIENTE' },
+  { id: 'tipo_servicio', label: 'TIPO SERVICIO' },
+  { id: 'categoria_producto', label: 'CATEGORIA PRODUCTO' },
+  { id: 'streaming_elegido', label: 'STREAMING' },
+  { id: 'numero_a_portar', label: 'NUM. PORTAR' },
+  { id: 'compania_actual', label: 'COMPAÑIA' },
+  { id: 'notas', label: 'NOTAS' }
+];
 
 export default function MyClientsView({ onBack }: { onBack: () => void }) {
-  const [clients, setClients] = useState<ClientData[]>([]);
+  const [clients, setClients] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [filterStatus, setFilterStatus] = useState<string>('all');
   
   // Note editing state
-  const [editingClient, setEditingClient] = useState<ClientData | null>(null);
+  const [editingClient, setEditingClient] = useState<any | null>(null);
   const [noteText, setNoteText] = useState('');
 
+  const [visibleColumns, setVisibleColumns] = useState<Set<string>>(new Set(columnsConfig.map(c => c.id)));
+  const [showColumnMenu, setShowColumnMenu] = useState(false);
+  const columnMenuRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    const sales: any[] = JSON.parse(localStorage.getItem('adhdreams_sales') || '[]');
-    setClients(sales.map((s: any) => ({
-      id: s.id || s.folio || `C-${Math.random().toString(36).slice(2, 7)}`,
-      name: `${s.nombres || ''} ${s.apellidoPaterno || ''}`.trim() || 'Sin nombre',
-      phone: s.telefonoTitular || '',
-      package: s.paqueteNombre || '',
-      status: s.status || 'PENDIENTE',
-      notes: s.notes || '',
-      date: s.fechaSolicitud?.split('T')[0] || '',
-    })));
-    setLoading(false);
+    function handleClickOutside(event: MouseEvent) {
+      if (columnMenuRef.current && !columnMenuRef.current.contains(event.target as Node)) {
+        setShowColumnMenu(false);
+      }
+    }
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
+  const fetchSales = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await fetch('/api/ventas');
+      const data = await res.json();
+      setClients(Array.isArray(data) ? data : []);
+    } catch (e) {
+      toast.error('Error al cargar datos');
+      setClients([]);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { fetchSales(); }, [fetchSales]);
+
+  const toggleColumn = (colId: string) => {
+    setVisibleColumns(prev => {
+      const next = new Set(prev);
+      if (next.has(colId)) {
+        if (next.size > 1) next.delete(colId);
+      } else {
+        next.add(colId);
+      }
+      return next;
+    });
+  };
+
+  const getDocsStatus = (client: any) => {
+    const ine = client.ine_pdf; // string from db or URLs
+    if (ine && ine.length > 10) return 'COMPLETO';
+    return 'PENDIENTE';
+  };
+
+  const getCellValue = (client: any, colId: string) => {
+    if (colId === 'docs_status') return getDocsStatus(client);
+    if (colId === 'fecha_solicitud') return client.fecha_solicitud?.split('T')[0] || '';
+    if (colId === 'renta_mensual') return client.renta_mensual ? `$${client.renta_mensual}` : '';
+    const val = client[colId];
+    return val !== null && val !== undefined ? String(val) : '';
+  };
+
   const filteredClients = clients.filter(client => {
-    const matchesSearch = client.name.toLowerCase().includes(searchTerm.toLowerCase()) || 
-                          client.phone.includes(searchTerm) || 
-                          client.id.toLowerCase().includes(searchTerm.toLowerCase());
+    const searchString = `${client.folio} ${client.nombres} ${client.apellido_paterno} ${client.telefono_titular} ${client.asesor_nombre}`.toLowerCase();
+    const matchesSearch = searchString.includes(searchTerm.toLowerCase());
     const matchesFilter = filterStatus === 'all' || client.status === filterStatus;
     return matchesSearch && matchesFilter;
   });
 
-  const downloadClientCSV = (client: ClientData) => {
-    const headers = ['ID', 'Nombre', 'Teléfono', 'Paquete', 'Estatus', 'Notas', 'Fecha'];
-    const row = [
-      client.id, 
-      `"${client.name}"`, 
-      client.phone, 
-      `"${client.package}"`, 
-      client.status, 
-      `"${client.notes.replace(/"/g, '""')}"`, 
-      client.date
-    ];
-    
-    const csvContent = [headers.join(','), row.join(',')].join('\n');
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.setAttribute('download', `client_${client.id}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-  };
-
   const handleExportCSV = () => {
-    const headers = ['ID', 'Nombre', 'Teléfono', 'Paquete', 'Estatus', 'Notas', 'Fecha'];
-    const rows = clients.map(c => [
-      c.id, 
-      `"${c.name}"`, 
-      c.phone, 
-      `"${c.package}"`, 
-      c.status, 
-      `"${c.notes.replace(/"/g, '""')}"`, 
-      c.date
-    ]);
+    const headers = columnsConfig.map(c => c.label);
+    const rows = filteredClients.map(c => {
+      return columnsConfig.map(col => {
+        let val = getCellValue(c, col.id);
+        return `"${val.replace(/"/g, '""')}"`;
+      });
+    });
     
     const csvContent = [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const blob = new Blob(['\uFEFF' + csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.setAttribute('download', 'neural_crm_export.csv');
+    link.setAttribute('download', `neural_crm_ventas_${new Date().toISOString().split('T')[0]}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
   };
 
-  const handleImportCSV = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleImportCSV = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
     const reader = new FileReader();
-    reader.onload = (event) => {
+    reader.onload = async (event) => {
       const text = event.target?.result as string;
-      if (text) {
+      if (!text) return;
+      
+      try {
+        setLoading(true);
+        // Simple CSV parser for demonstration
         const lines = text.split('\n');
         if (lines.length > 1) {
-          const newClients: ClientData[] = [];
+          const headerLine = lines[0].split(',').map(h => h.replace(/^"|"$/g, '').trim());
+          const recordsToImport = [];
+          
           for (let i = 1; i < lines.length; i++) {
             const line = lines[i].trim();
             if (!line) continue;
@@ -112,52 +155,85 @@ export default function MyClientsView({ onBack }: { onBack: () => void }) {
             const regex = /,(?=(?:(?:[^"]*"){2})*[^"]*$)/;
             const values = line.split(regex).map(v => v.replace(/^"|"$/g, '').replace(/""/g, '"'));
             
-            if (values.length >= 7) {
-              newClients.push({
-                id: values[0],
-                name: values[1],
-                phone: values[2],
-                package: values[3],
-                status: values[4] as ('Procedió' | 'No responde' | 'Pendiente' | 'Rechazado'),
-                notes: values[5],
-                date: values[6]
-              });
+            const record: any = {};
+            columnsConfig.forEach((col, idx) => {
+              const hIndex = headerLine.findIndex(h => h.toUpperCase() === col.label.toUpperCase());
+              if (hIndex >= 0 && values[hIndex]) {
+                record[col.id] = values[hIndex];
+              }
+            });
+            
+            // Map to db column names
+            if (record.nombres) {
+               recordsToImport.push({
+                 folio: record.folio || `FOL-IMP-${Math.floor(Math.random() * 100000)}`,
+                 asesor_nombre: record.asesor_nombre || 'Importado',
+                 nombres: record.nombres,
+                 apellido_paterno: record.apellido_paterno,
+                 telefono_titular: record.telefono_titular,
+                 paquete_nombre: record.paquete_nombre,
+                 status: record.status || 'pendiente',
+                 fecha_solicitud: record.fecha_solicitud || new Date().toISOString()
+               });
             }
           }
-          setClients(prev => {
-            const existingIds = new Set(prev.map(p => p.id));
-            const toAdd = newClients.filter(nc => !existingIds.has(nc.id));
-            return [...prev, ...toAdd];
-          });
+          
+          // Import API call for each
+          let importedCount = 0;
+          for (const rec of recordsToImport) {
+             const apiRes = await fetch('/api/ventas', {
+               method: 'POST',
+               headers: { 'Content-Type': 'application/json' },
+               body: JSON.stringify(rec),
+             });
+             if (apiRes.ok) importedCount++;
+          }
+          
+          toast.success(`Importados ${importedCount} registros exitosamente.`);
+          fetchSales();
         }
+      } catch (err) {
+        toast.error('Error al importar CSV');
+        setLoading(false);
       }
     };
-    reader.readAsText(file);
+    reader.readAsText(file, 'utf-8');
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
-  const openNoteEditor = (client: ClientData) => {
+  const openNoteEditor = (client: any) => {
     setEditingClient(client);
-    setNoteText(client.notes);
+    setNoteText(client.notas || '');
   };
 
-  const saveNote = () => {
+  const saveNote = async () => {
     if (editingClient) {
-      setClients(prev => prev.map(c => c.id === editingClient.id ? { ...c, notes: noteText } : c));
-      toast.success('Nota actualizada.');
+      try {
+        const payload = { ...editingClient, notas: noteText };
+        const res = await fetch(`/api/ventas/${editingClient.id}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        if (!res.ok) throw new Error('Failed');
+        toast.success('Nota actualizada.');
+        fetchSales();
+      } catch {
+        toast.error('Error actualizando nota');
+      }
       setEditingClient(null);
     }
   };
 
   const getStatusBadge = (status: string) => {
-    switch (status) {
-      case 'Procedió': return <span className="px-2.5 py-1 bg-cyber-matrix/20 text-cyber-matrix text-[10px] uppercase font-bold tracking-widest rounded-sm border border-cyber-matrix/30 shadow-[0_0_8px_rgba(0,255,136,0.2)]">PROCESSED</span>;
-      case 'No responde': return <span className="px-2.5 py-1 bg-amber-500/20 text-amber-400 text-[10px] uppercase font-bold tracking-widest rounded-sm border border-amber-500/30 shadow-[0_0_8px_rgba(245,158,11,0.2)]">M.I.A.</span>;
-      case 'Pendiente': return <span className="px-2.5 py-1 bg-cyber-neon/20 text-cyber-neon text-[10px] uppercase font-bold tracking-widest rounded-sm border border-cyber-neon/30 shadow-[0_0_8px_rgba(0,229,255,0.2)]">PENDING</span>;
-      case 'Rechazado': return <span className="px-2.5 py-1 bg-red-500/20 text-red-500 text-[10px] uppercase font-bold tracking-widest rounded-sm border border-red-500/30 shadow-[0_0_8px_rgba(239,68,68,0.2)]">REJECTED</span>;
-      default: return <span className="px-2.5 py-1 bg-cyber-electric/10 text-cyber-electric/70 text-[10px] uppercase font-bold tracking-widest rounded-sm border border-cyber-electric/30">{status}</span>;
-    }
+    const s = (status || '').toLowerCase();
+    if (s.includes('procedi') || s.includes('posteada')) return <span className="px-2.5 py-1 bg-cyber-matrix/20 text-cyber-matrix text-[10px] uppercase font-bold tracking-widest rounded-sm border border-cyber-matrix/30">PROCESSED</span>;
+    if (s.includes('rechazad') || s.includes('cancel')) return <span className="px-2.5 py-1 bg-red-500/20 text-red-500 text-[10px] uppercase font-bold tracking-widest rounded-sm border border-red-500/30">REJECTED</span>;
+    if (s.includes('responde')) return <span className="px-2.5 py-1 bg-amber-500/20 text-amber-400 text-[10px] uppercase font-bold tracking-widest rounded-sm border border-amber-500/30">M.I.A.</span>;
+    return <span className="px-2.5 py-1 bg-cyber-neon/20 text-cyber-neon text-[10px] uppercase font-bold tracking-widest rounded-sm border border-cyber-neon/30">PENDING</span>;
   };
+
+  const visibleColumnsList = columnsConfig.filter(c => visibleColumns.has(c.id));
 
   return (
     <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
@@ -213,6 +289,32 @@ export default function MyClientsView({ onBack }: { onBack: () => void }) {
           </div>
 
           <div className="flex items-center gap-3 w-full md:w-auto">
+            {/* Column toggler */}
+            <div className="relative" ref={columnMenuRef}>
+              <button
+                onClick={() => setShowColumnMenu(!showColumnMenu)}
+                className="flex items-center gap-2 px-4 py-2 border border-cyber-electric/30 hover:border-cyber-electric bg-cyber-black/50 hover:bg-cyber-electric/10 text-cyber-electric rounded-lg text-xs font-bold uppercase tracking-widest transition-all"
+              >
+                <Columns className="w-4 h-4" /> Columnas
+              </button>
+              {showColumnMenu && (
+                <div className="absolute right-0 top-full mt-2 w-64 max-h-96 overflow-y-auto bg-slate-900 border border-white/10 rounded-xl shadow-2xl z-50 p-2 text-sm custom-scrollbar">
+                  <div className="flex justify-between items-center px-2 py-1 mb-2 border-b border-white/5 pb-2">
+                    <span className="font-bold text-white uppercase text-xs tracking-wider">Columnas</span>
+                    <button onClick={() => setShowColumnMenu(false)} className="text-slate-400 hover:text-white"><X className="w-4 h-4" /></button>
+                  </div>
+                  {columnsConfig.map(col => (
+                    <label key={col.id} className="flex items-center gap-3 px-2 py-1.5 hover:bg-white/5 rounded cursor-pointer">
+                      <div className={`w-4 h-4 rounded border flex items-center justify-center transition-colors ${visibleColumns.has(col.id) ? 'bg-cyber-neon border-cyber-neon text-black' : 'border-slate-600'}`}>
+                        {visibleColumns.has(col.id) && <Check className="w-3 h-3" />}
+                      </div>
+                      <span className="text-slate-300 font-medium text-xs">{col.label}</span>
+                    </label>
+                  ))}
+                </div>
+              )}
+            </div>
+
             <input 
               type="file" 
               accept=".csv" 
@@ -236,58 +338,50 @@ export default function MyClientsView({ onBack }: { onBack: () => void }) {
         </div>
 
         {/* Table */}
-        <div className="flex-1 overflow-auto border border-cyber-electric/20 rounded-xl relative z-10 custom-scrollbar">
+        <div className="flex-1 overflow-auto border border-cyber-electric/20 rounded-xl relative z-10 custom-scrollbar pb-12">
           {loading ? (
             <div className="h-full flex items-center justify-center">
               <Loader2 className="w-8 h-8 text-cyber-electric animate-spin" />
             </div>
           ) : (
-            <table className="w-full text-left text-sm text-cyber-electric/90">
-              <thead className="text-[10px] font-bold tracking-widest text-cyber-neon uppercase bg-cyber-black/80 sticky top-0 z-20 backdrop-blur-md">
+            <table className="w-max min-w-full text-left text-sm text-cyber-electric/90">
+              <thead className="text-[10px] font-bold tracking-widest text-cyber-neon uppercase bg-cyber-black/95 sticky top-0 z-20 backdrop-blur-md">
                 <tr>
-                  <th className="px-4 py-4 font-bold border-b border-cyber-electric/20">UIN</th>
-                  <th className="px-4 py-4 font-bold border-b border-cyber-electric/20">Subject Name</th>
-                  <th className="px-4 py-4 font-bold border-b border-cyber-electric/20">Com-Link</th>
-                  <th className="px-4 py-4 font-bold border-b border-cyber-electric/20">Sub-Tier</th>
-                  <th className="px-4 py-4 font-bold border-b border-cyber-electric/20">Protocol</th>
-                  <th className="px-4 py-4 font-bold border-b border-cyber-electric/20">Sys-Logs</th>
-                  <th className="px-4 py-4 font-bold text-center border-b border-cyber-electric/20">I/O</th>
+                  <th className="px-4 py-4 font-bold border-b border-cyber-electric/20 sticky left-0 bg-cyber-black/95 z-30 min-w-[80px]">OPC</th>
+                  {visibleColumnsList.map(col => (
+                    <th key={col.id} className="px-4 py-4 font-bold border-b border-cyber-electric/20 whitespace-nowrap">{col.label}</th>
+                  ))}
                 </tr>
               </thead>
               <tbody className="divide-y divide-cyber-electric/10 bg-cyber-dark/40">
                 {filteredClients.map((client) => (
                   <tr key={client.id} className="hover:bg-cyber-neon/5 transition-colors group">
-                    <td className="px-4 py-3 font-mono text-xs text-cyber-matrix/80">{client.id}</td>
-                    <td className="px-4 py-3 font-bold text-white group-hover:text-cyber-neon transition-colors">{client.name}</td>
-                    <td className="px-4 py-3 font-mono text-xs">{client.phone}</td>
-                    <td className="px-4 py-3 text-xs uppercase tracking-wide text-slate-300">{client.package}</td>
-                    <td className="px-4 py-3">{getStatusBadge(client.status)}</td>
-                    <td className="px-4 py-3 max-w-[200px] truncate text-xs" title={client.notes}>
-                      {client.notes ? <span className="text-slate-300 font-mono">{client.notes}</span> : <span className="text-cyber-electric/40 italic text-xs">NO DATA...</span>}
-                    </td>
-                    <td className="px-4 py-3">
+                    <td className="px-4 py-3 sticky left-0 bg-cyber-dark/95 z-10 group-hover:bg-slate-900 border-r border-cyber-electric/10">
                       <div className="flex justify-center items-center gap-2">
                         <button 
-                          onClick={() => downloadClientCSV(client)}
-                          className="p-2 text-cyber-electric/60 hover:text-cyber-neon hover:bg-cyber-neon/10 rounded-lg transition-colors border border-transparent hover:border-cyber-neon/30"
-                          title="Download Data"
-                        >
-                          <Download className="w-4 h-4" />
-                        </button>
-                        <button 
                           onClick={() => openNoteEditor(client)}
-                          className="p-2 text-cyber-electric/60 hover:text-cyber-neon hover:bg-cyber-neon/10 rounded-lg transition-colors border border-transparent hover:border-cyber-neon/30"
+                          className="p-1.5 text-cyber-electric/60 hover:text-cyber-neon hover:bg-cyber-neon/10 rounded-lg transition-colors border border-transparent hover:border-cyber-neon/30"
                           title="Override Log"
                         >
                           <Edit className="w-4 h-4" />
                         </button>
                       </div>
                     </td>
+                    {visibleColumnsList.map(col => (
+                      <td key={col.id} className="px-4 py-3 whitespace-nowrap font-mono text-xs text-slate-300">
+                        {col.id === 'status' ? getStatusBadge(client.status) : 
+                         col.id === 'docs_status' ? (
+                           getDocsStatus(client) === 'COMPLETO' ? 
+                             <span className="text-emerald-400 font-bold">COMPLETO</span> : 
+                             <span className="text-amber-400">PENDIENTE</span>
+                         ) : getCellValue(client, col.id)}
+                      </td>
+                    ))}
                   </tr>
                 ))}
                 {filteredClients.length === 0 && (
                   <tr>
-                    <td colSpan={7} className="px-4 py-12 text-center text-cyber-electric/50">
+                    <td colSpan={visibleColumnsList.length + 1} className="px-4 py-12 text-center text-cyber-electric/50">
                       <div className="flex flex-col items-center justify-center gap-3">
                         <ShieldAlert className="w-10 h-10 text-cyber-electric/30" />
                         <p className="uppercase tracking-widest font-bold text-xs">No records matched active search criteria.</p>
@@ -309,7 +403,7 @@ export default function MyClientsView({ onBack }: { onBack: () => void }) {
             
             <div className="flex items-center gap-3 mb-2">
                <Cpu className="w-6 h-6 text-cyber-neon" />
-               <h3 className="text-xl font-bold text-white uppercase tracking-wider">Log Override: <span className="text-cyber-neon">{editingClient.name}</span></h3>
+               <h3 className="text-xl font-bold text-white uppercase tracking-wider">Log Override: <span className="text-cyber-neon">{editingClient.nombres}</span></h3>
             </div>
             
             <div className="flex items-center gap-2 mb-6">

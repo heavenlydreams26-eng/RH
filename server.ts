@@ -1,3 +1,4 @@
+import "dotenv/config";
 import express from "express";
 import { createServer as createViteServer } from "vite";
 import path from "path";
@@ -10,10 +11,15 @@ import db, {
   Users, Ventas, SiacRecords, Tickets, AuditLog, Settings,
   Referrals, Quotas, CommissionRules, PackageCatalog,
   Nominas, Territories, ValidationRequests, Announcements,
+  AutomatixDb
 } from "./server/db";
+import { Automatix } from "./server/automatix";
 import { importSiacCSV } from "./server/siac-importer";
 import { processVentaFiles } from "./server/storage-utils";
 import { validateSaleWithSiac } from "./server/siac-validator";
+import { authMiddleware } from "./server/auth-middleware";
+import { generateToken, verifyPassword, hashPassword } from "./server/auth-utils";
+import { createRateLimiter } from "./server/rate-limiter";
 
 
 function wrap(fn: Function) {
@@ -69,10 +75,24 @@ const ALLOWED_TABLES = [
 ];
 
 async function startServer() {
+  // Iniciar el motor de automatización Automatix+
+  Automatix.start();
+
   const app = express();
   const PORT = 3000;
   app.use(express.json({ limit: '20mb' }));
   app.use('/uploads', express.static(path.join(path.dirname(fileURLToPath(import.meta.url)), 'uploads')));
+
+  // Configurar limitadores de tasa (Rate Limiting)
+  const loginLimiter = createRateLimiter(5, 60 * 1000); // Máximo 5 intentos por minuto
+  const ocrLimiter = createRateLimiter(10, 60 * 1000); // Máximo 10 peticiones OCR por minuto
+
+  // Aplicar rate-limiters antes de las rutas correspondientes
+  app.use('/api/auth/login', loginLimiter);
+  app.use('/api/vision', ocrLimiter);
+
+  // Registrar middleware de seguridad global para /api/*
+  app.use('/api', authMiddleware);
 
   // ── USUARIOS ────────────────────────────────────────────────
   app.get("/api/users", wrap((_req: any, res: any) => res.json(Users.getAll())));
@@ -107,15 +127,23 @@ async function startServer() {
     res.json(safe);
   }));
 
-  // ── Verificación de password SHA-256 (compatible con plain text legacy) ──
+  // ── Verificación de password scrypt y legados (SHA-256 / plain text) ──
   async function checkPassword(plain: string, stored: string): Promise<boolean> {
     if (!stored) return false;
-    // SHA-256 hash (64 hex chars)
+
+    // Scrypt seguro
+    if (stored.startsWith('scrypt$')) {
+      return verifyPassword(plain, stored);
+    }
+
+    // SHA-256 hash (64 hex chars) legado
     if (/^[a-f0-9]{64}$/i.test(stored)) {
       const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(plain));
       const hash = Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2,'0')).join('');
       return hash === stored;
     }
+
+    // Plain text legado
     return plain === stored;
   }
 
@@ -131,9 +159,37 @@ async function startServer() {
       return res.status(403).json({ error: 'Tu cuenta está pendiente de aprobación por el administrador.', code: 'PENDING' });
     if (user.activo === 0)
       return res.status(403).json({ error: 'Tu cuenta ha sido desactivada. Contacta al administrador.', code: 'INACTIVE' });
+
+    // Migración progresiva de contraseña a scrypt seguro
+    if (!user.password.startsWith('scrypt$')) {
+      const hashed = hashPassword(password);
+      Users.update(user.uid, { password: hashed });
+      user.password = hashed;
+    }
+
     AuditLog.insert({ accion: 'LOGIN', entidad: 'users', entidad_id: user.uid, user_id: user.uid, user_nombre: user.nombre, detalle: null });
+    
+    // Generar token JWT firmado
+    const token = generateToken({ uid: user.uid, username: user.username, role: user.role });
     const { password: _, ...safe } = user;
-    res.json(safe);
+    res.json({ ...safe, token });
+  }));
+
+  // Endpoint seguro para desbloquear la bóveda de ajustes mediante validación server-side
+  app.post("/api/auth/verify-vault", wrap(async (req: any, res: any) => {
+    if (!req.user || req.user.role !== 'GERENTE') {
+      return res.status(403).json({ error: 'Acceso denegado. Se requieren privilegios de Gerente.' });
+    }
+    const { password } = req.body;
+    if (!password) {
+      return res.status(400).json({ error: 'Contraseña requerida.' });
+    }
+    const user = Users.getById(req.user.uid) as any;
+    if (!user) {
+      return res.status(404).json({ error: 'Usuario no encontrado.' });
+    }
+    const isValid = await checkPassword(password, user.password);
+    res.json({ verified: isValid });
   }));
 
   // Aprobar cuenta
@@ -239,6 +295,13 @@ async function startServer() {
       user_nombre: data.asesor_nombre,
       detalle: `Folio: ${data.folio}`
     });
+
+    try {
+      const fullVenta = Ventas.getById(data.id);
+      Automatix.dispatchEvent('SALE_CREATED', fullVenta);
+    } catch (e: any) {
+      console.error('[Automatix+] Error disparando evento SALE_CREATED:', e.message);
+    }
     
     res.json(Ventas.getById(data.id));
   }));
@@ -283,6 +346,13 @@ async function startServer() {
       user_nombre: req.body.byName || null,
       detalle: update.status || null
     });
+
+    try {
+      const fullVenta = Ventas.getById(saleId);
+      Automatix.dispatchEvent('SALE_UPDATED', fullVenta);
+    } catch (e: any) {
+      console.error('[Automatix+] Error disparando evento SALE_UPDATED:', e.message);
+    }
     
     res.json(Ventas.getById(saleId));
   });
@@ -879,6 +949,19 @@ async function startServer() {
     if (imgs.length === 0) return res.status(400).json({ error: 'Falta image o images' });
     const result = await runIneOcr(imgs);
     console.log('[OCR-ine]', result.provider, `${result.durationMs}ms`, `${imgs.length}img`, JSON.stringify(result.fields));
+    
+    try {
+      Automatix.dispatchEvent('OCR_COMPLETED', {
+        id: 'ocr_ine_' + Date.now(),
+        type: 'ine',
+        provider: result.provider,
+        durationMs: result.durationMs,
+        fields: result.fields
+      });
+    } catch (e: any) {
+      console.error('[Automatix+] Error disparando evento OCR_COMPLETED:', e.message);
+    }
+    
     res.json({ text: result.text, fields: result.fields, provider: result.provider, durationMs: result.durationMs, fallbackReason: result.fallbackReason });
   }));
 
@@ -912,6 +995,99 @@ async function startServer() {
   app.get("/api/vision/status", wrap(async (_req: any, res: any) => {
     const status = await checkOcrStatus();
     res.json(status);
+  }));
+
+  // ── AUTOMATIX+ SYSTEM APIS ───────────────────────────────
+  app.get("/api/automatix/rules", wrap((_req: any, res: any) => {
+    res.json(AutomatixDb.getAllRules());
+  }));
+
+  app.post("/api/automatix/rules", wrap((req: any, res: any) => {
+    const data = { id: randomUUID(), ...req.body };
+    AutomatixDb.createRule(data);
+    res.json({ ok: true, rule: data });
+  }));
+
+  app.put("/api/automatix/rules/:id", wrap((req: any, res: any) => {
+    AutomatixDb.updateRule(req.params.id, req.body);
+    res.json({ ok: true });
+  }));
+
+  app.delete("/api/automatix/rules/:id", wrap((req: any, res: any) => {
+    AutomatixDb.deleteRule(req.params.id);
+    res.json({ ok: true });
+  }));
+
+  app.get("/api/automatix/tasks", wrap((_req: any, res: any) => {
+    res.json(AutomatixDb.getTasks(150));
+  }));
+
+  app.get("/api/automatix/dlq", wrap((_req: any, res: any) => {
+    res.json(AutomatixDb.getDLQ());
+  }));
+
+  app.post("/api/automatix/dlq/retry/:id", wrap((req: any, res: any) => {
+    const task = AutomatixDb.getDLQById(req.params.id) as any;
+    if (!task) return res.status(404).json({ error: 'Tarea en DLQ no encontrada' });
+    AutomatixDb.createTask({
+      id: task.id,
+      task_type: task.task_type,
+      priority: task.priority,
+      payload: task.payload,
+      status: 'pending',
+      retries: 0,
+      max_retries: 5,
+      execute_at: new Date().toISOString()
+    });
+    AutomatixDb.removeFromDLQ(task.id);
+    res.json({ ok: true });
+  }));
+
+  app.delete("/api/automatix/dlq/:id", wrap((req: any, res: any) => {
+    AutomatixDb.removeFromDLQ(req.params.id);
+    res.json({ ok: true });
+  }));
+
+  app.get("/api/automatix/logs", wrap((_req: any, res: any) => {
+    const limit = Number(_req.query.limit) || 100;
+    const type = _req.query.type || 'all';
+    if (type === 'event') {
+      res.json(AutomatixDb.getEventLogs(limit));
+    } else if (type === 'task') {
+      res.json(AutomatixDb.getAllTaskLogs(limit));
+    } else {
+      const eLogs = AutomatixDb.getEventLogs(limit) as any[];
+      const tLogs = AutomatixDb.getAllTaskLogs(limit) as any[];
+      const combined = [
+        ...eLogs.map(e => ({ ...e, log_type: 'event' })),
+        ...tLogs.map(t => ({ ...t, log_type: 'task' }))
+      ].sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+      res.json(combined.slice(0, limit));
+    }
+  }));
+
+  app.get("/api/automatix/stats", wrap((_req: any, res: any) => {
+    const activeTasks = db.prepare("SELECT COUNT(*) as c FROM scheduled_tasks WHERE status='pending'").get() as any;
+    const runningTasks = db.prepare("SELECT COUNT(*) as c FROM scheduled_tasks WHERE status='running'").get() as any;
+    const dlqCount = db.prepare("SELECT COUNT(*) as c FROM dead_letter_queue").get() as any;
+    const totalRules = db.prepare("SELECT COUNT(*) as c FROM automation_rules WHERE active=1").get() as any;
+    const totalVentas = db.prepare("SELECT COUNT(*) as c FROM ventas").get() as any;
+    res.json({
+      pendingTasks: activeTasks.c,
+      runningTasks: runningTasks.c,
+      dlqTasks: dlqCount.c,
+      activeRules: totalRules.c,
+      totalVentas: totalVentas.c,
+      cpuLoad: Math.round(15 + Math.random() * 20),
+      memoryUsage: Math.round(55 + Math.random() * 10)
+    });
+  }));
+
+  app.get("/api/automatix/channels", wrap((_req: any, res: any) => {
+    res.json({
+      whatsapp: getWhatsAppStatus(),
+      telegram: getTelegramStatus()
+    });
   }));
 
   // ── EMAIL DOMAIN VALIDATION (DNS MX check, no email sent) ──

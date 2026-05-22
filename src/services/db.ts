@@ -1,15 +1,40 @@
 // API client — todas las llamadas al servidor (base de datos)
 
 const api = async (method: string, url: string, body?: any) => {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  
+  // Intentar leer el token JWT guardado en la sesión
+  try {
+    const sessionStr = localStorage.getItem('hd_session');
+    if (sessionStr) {
+      const session = JSON.parse(sessionStr);
+      if (session && session.token) {
+        headers['Authorization'] = `Bearer ${session.token}`;
+      }
+    }
+  } catch (e) {
+    console.error('[API CLIENT] Error leyendo token de sesión:', e);
+  }
+
   const res = await fetch(url, {
     method,
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     body: body ? JSON.stringify(body) : undefined,
   });
+  
   if (!res.ok) {
     const err = await res.json().catch(() => ({})) as any;
+    
+    // Si la sesión ha expirado o no es válida, limpiar caché local y forzar login
+    if (res.status === 401) {
+      console.warn('[API CLIENT] Sesión no válida o expirada (401). Cerrando sesión...');
+      localStorage.removeItem('hd_session');
+      window.location.reload();
+    }
+    
     throw new Error(err.error || res.statusText);
   }
+  
   return res.json();
 };
 

@@ -26,6 +26,7 @@ function getGeminiKey(): string { return Settings.get('gemini_api_key') || proce
 function getOpenaiKey(): string { return Settings.get('openai_api_key') || process.env.OPENAI_API_KEY || ''; }
 function getOllamaUrl(): string { return Settings.get('ollama_url') || process.env.OLLAMA_URL || ''; }
 function getOllamaKey(): string { return Settings.get('ollama_api_key') || process.env.OLLAMA_API_KEY || ''; }
+function getOllamaModel(): string { return Settings.get('ollama_model') || process.env.OLLAMA_MODEL || 'llava'; }
 function getOcrPrimary(): string { return (Settings.get('ocr_primary') || process.env.OCR_PRIMARY || 'gemini').toLowerCase(); }
 
 const GEMINI_MODEL    = 'gemini-2.5-flash';
@@ -403,7 +404,7 @@ async function callOllama(prompt: string, base64Images: string[]): Promise<strin
   const imageBlocks = base64Images.map(b64 => stripDataUrl(b64));
 
   const payload: any = {
-    model: OLLAMA_MODEL,
+    model: getOllamaModel(),
     prompt: prompt,
     stream: false,
     images: imageBlocks,
@@ -498,7 +499,7 @@ async function tryProvider(provider: OcrProvider, docType: OcrDocType, images: s
     const fields = parseJsonResponse(raw);
     const text = fields.rawText || raw;
     delete fields.rawText;
-    return { text, fields, provider, model: OLLAMA_MODEL, durationMs: Date.now() - t0 };
+    return { text, fields, provider, model: getOllamaModel(), durationMs: Date.now() - t0 };
   }
 
   // tesseract
@@ -568,7 +569,7 @@ export async function checkOcrStatus() {
     providers: {
       gemini:    { configured: !!getGeminiKey(),   model: GEMINI_MODEL },
       openai:    { configured: !!getOpenaiKey(),    model: OPENAI_MODEL },
-      ollama:    { configured: !!getOllamaUrl(),   model: OLLAMA_MODEL, url: getOllamaUrl() },
+      ollama:    { configured: !!getOllamaUrl(),   model: getOllamaModel(), url: getOllamaUrl() },
       tesseract: { configured: true,                model: 'tesseract-spa (local)' },
     },
   };

@@ -151,6 +151,7 @@ function IntegracionesTab() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [unlocking, setUnlocking] = useState(false);
 
   const [keys, setKeys] = useState<any[]>([]);
 
@@ -216,13 +217,49 @@ function IntegracionesTab() {
   const [newKey, setNewKey] = useState('');
   const [showKeyId, setShowKeyId] = useState<number | null>(null);
 
-  const handleUnlock = (e: React.FormEvent) => {
+  const handleUnlock = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (password === 'admin123' || password === 'admin') { 
-      setIsUnlocked(true);
-      setError('');
-    } else {
-      setError('Contraseña incorrecta (Usa: admin)');
+    if (!password) {
+      setError('Por favor, ingresa tu contraseña.');
+      return;
+    }
+    setError('');
+    setUnlocking(true);
+    try {
+      const sessionStr = localStorage.getItem('hd_session');
+      let token = '';
+      if (sessionStr) {
+        try {
+          const session = JSON.parse(sessionStr);
+          token = session.token || '';
+        } catch {}
+      }
+
+      const res = await fetch('/api/auth/verify-vault', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`
+        },
+        body: JSON.stringify({ password }),
+      });
+      
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error || 'Error al validar la contraseña maestra.');
+        return;
+      }
+      
+      if (data.verified) {
+        setIsUnlocked(true);
+        setError('');
+      } else {
+        setError(data.error || 'Contraseña incorrecta.');
+      }
+    } catch (err: any) {
+      setError('Error al conectar con el servidor.');
+    } finally {
+      setUnlocking(false);
     }
   };
 
@@ -260,13 +297,18 @@ function IntegracionesTab() {
           <input
             type="password"
             value={password}
+            disabled={unlocking}
             onChange={e => setPassword(e.target.value)}
-            placeholder="Contraseña maestra (admin)"
-            className="w-full bg-slate-950/80 border border-white/10 rounded-xl p-3 text-slate-100 focus:outline-none focus:ring-1 focus:ring-blue-500/50 text-center tracking-widest"
+            placeholder="Contraseña del gerente"
+            className="w-full bg-slate-950/80 border border-white/10 rounded-xl p-3 text-slate-100 focus:outline-none focus:ring-1 focus:ring-blue-500/50 text-center tracking-widest disabled:opacity-50 disabled:cursor-not-allowed"
           />
           {error && <p className="text-red-400 text-xs px-1 text-center font-medium">{error}</p>}
-          <button type="submit" className="w-full bg-blue-600 hover:bg-blue-500 text-white py-3 rounded-xl text-sm font-medium transition-all shadow-lg shadow-blue-500/20">
-            Desbloquear Bóveda
+          <button 
+            type="submit" 
+            disabled={unlocking}
+            className="w-full bg-blue-600 hover:bg-blue-500 disabled:opacity-55 disabled:cursor-not-allowed text-white py-3 rounded-xl text-sm font-medium transition-all shadow-lg shadow-blue-500/20"
+          >
+            {unlocking ? 'Verificando...' : 'Desbloquear Bóveda'}
           </button>
         </form>
       </div>

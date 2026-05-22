@@ -2,6 +2,7 @@
 import Database from 'better-sqlite3';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
+import { hashPassword } from './auth-utils';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const DB_PATH = join(__dirname, '..', 'data', 'heavenlydreams.db');
@@ -9,6 +10,16 @@ const DB_PATH = join(__dirname, '..', 'data', 'heavenlydreams.db');
 // Ensure data directory exists
 import { mkdirSync } from 'fs';
 mkdirSync(join(__dirname, '..', 'data'), { recursive: true });
+
+function filterAllowed(data: any, allowed: string[]) {
+  const safeData: any = {};
+  for (const k of Object.keys(data)) {
+    if (allowed.includes(k)) {
+      safeData[k] = data[k];
+    }
+  }
+  return safeData;
+}
 
 const db = new Database(DB_PATH);
 db.pragma('journal_mode = WAL');
@@ -231,6 +242,83 @@ db.exec(`
     activo      INTEGER DEFAULT 1,
     created_at  TEXT NOT NULL DEFAULT (datetime('now'))
   );
+
+  -- Reglas de automatización (Automatix+)
+  CREATE TABLE IF NOT EXISTS automation_rules (
+    id                TEXT PRIMARY KEY,
+    name              TEXT NOT NULL,
+    event             TEXT NOT NULL,
+    condition_field   TEXT,
+    condition_op      TEXT,
+    condition_value   TEXT,
+    action_type       TEXT NOT NULL,
+    action_payload    TEXT,
+    active            INTEGER DEFAULT 1,
+    created_at        TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
+  -- Ejecuciones de workflows
+  CREATE TABLE IF NOT EXISTS workflow_runs (
+    id          TEXT PRIMARY KEY,
+    rule_id     TEXT,
+    event_id    TEXT,
+    status      TEXT NOT NULL DEFAULT 'running',
+    details     TEXT,
+    created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (rule_id) REFERENCES automation_rules(id) ON DELETE SET NULL
+  );
+
+  -- Tareas programadas (Scheduler & Queues)
+  CREATE TABLE IF NOT EXISTS scheduled_tasks (
+    id          TEXT PRIMARY KEY,
+    task_type   TEXT NOT NULL,
+    priority    TEXT NOT NULL DEFAULT 'NORMAL',
+    status      TEXT NOT NULL DEFAULT 'pending',
+    execute_at  TEXT NOT NULL DEFAULT (datetime('now')),
+    payload     TEXT,
+    retries     INTEGER DEFAULT 0,
+    max_retries INTEGER DEFAULT 5,
+    error_msg   TEXT,
+    created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at  TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
+  -- Logs de tareas
+  CREATE TABLE IF NOT EXISTS task_logs (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    task_id     TEXT NOT NULL,
+    status      TEXT NOT NULL,
+    message     TEXT,
+    created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
+  -- Logs de eventos
+  CREATE TABLE IF NOT EXISTS event_logs (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_name  TEXT NOT NULL,
+    payload     TEXT,
+    created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
+  -- Dead Letter Queue (DLQ)
+  CREATE TABLE IF NOT EXISTS dead_letter_queue (
+    id          TEXT PRIMARY KEY,
+    task_type   TEXT NOT NULL,
+    priority    TEXT NOT NULL,
+    payload     TEXT,
+    error_msg   TEXT,
+    failed_at   TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
+  -- Historial de reintentos
+  CREATE TABLE IF NOT EXISTS retry_history (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    task_id     TEXT NOT NULL,
+    attempt     INTEGER NOT NULL,
+    error_msg   TEXT,
+    scheduled_retry_at TEXT NOT NULL,
+    created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+  );
 `);
 
 // ─── MIGRATIONS: ventas extra columns ─────────────────────────────────────────
@@ -270,11 +358,12 @@ db.exec(`
 // Seed admin user if no users exist
 const userCount = (db.prepare('SELECT COUNT(*) as c FROM users').get() as any).c;
 if (userCount === 0) {
+  const hashedPassword = hashPassword('admin123');
   db.prepare(`
     INSERT INTO users (uid, nombre, email, username, role, password, zona, activo)
     VALUES (?, ?, ?, ?, ?, ?, ?, 1)
-  `).run('uid_edgar', 'Edgar Lovera', 'edgar@heavenlydreams.com', 'edgar', 'GERENTE', 'admin123', 'CDMX - Edgar Lovera');
-  console.log('[DB] Usuario admin inicial creado: edgar / admin123');
+  `).run('uid_edgar', 'Edgar Lovera', 'edgar@heavenlydreams.com', 'edgar', 'GERENTE', hashedPassword, 'CDMX - Edgar Lovera');
+  console.log('[DB] Usuario admin inicial creado: edgar / admin123 (hashed)');
 }
 
 // Seed agent placeholder users (for Telegram/WhatsApp bot agents)
@@ -386,8 +475,11 @@ export const Tickets = {
     VALUES (@id,@titulo,@descripcion,@status,@prioridad,@asesor_id,@categoria)
   `).run(data),
   update: (id: string, data: any) => {
-    const fields = Object.keys(data).map(k => `${k}=@${k}`).join(',');
-    return db.prepare(`UPDATE tickets SET ${fields},updated_at=datetime('now') WHERE id=@id`).run({ ...data, id });
+    const allowed = ['titulo', 'descripcion', 'status', 'prioridad', 'asesor_id', 'asignado_a', 'categoria'];
+    const safeData = filterAllowed(data, allowed);
+    if (Object.keys(safeData).length === 0) return;
+    const fields = Object.keys(safeData).map(k => `${k}=@${k}`).join(',');
+    return db.prepare(`UPDATE tickets SET ${fields},updated_at=datetime('now') WHERE id=@id`).run({ ...safeData, id });
   },
 };
 
@@ -417,8 +509,11 @@ export const Referrals = {
     VALUES (@id,@referred_by,@nombre,@telefono,@status,@convertido)
   `).run(data),
   update: (id: string, data: any) => {
-    const fields = Object.keys(data).map(k => `${k}=@${k}`).join(',');
-    return db.prepare(`UPDATE referrals SET ${fields} WHERE id=@id`).run({ ...data, id });
+    const allowed = ['referred_by', 'nombre', 'telefono', 'status', 'convertido'];
+    const safeData = filterAllowed(data, allowed);
+    if (Object.keys(safeData).length === 0) return;
+    const fields = Object.keys(safeData).map(k => `${k}=@${k}`).join(',');
+    return db.prepare(`UPDATE referrals SET ${fields} WHERE id=@id`).run({ ...safeData, id });
   },
 };
 
@@ -446,8 +541,11 @@ export const PackageCatalog = {
     VALUES (@id,@nombre,@megas,@precio,@descripcion)
   `).run(data),
   update: (id: string, data: any) => {
-    const fields = Object.keys(data).map(k => `${k}=@${k}`).join(',');
-    return db.prepare(`UPDATE package_catalog SET ${fields} WHERE id=@id`).run({ ...data, id });
+    const allowed = ['nombre', 'megas', 'precio', 'descripcion', 'activo'];
+    const safeData = filterAllowed(data, allowed);
+    if (Object.keys(safeData).length === 0) return;
+    const fields = Object.keys(safeData).map(k => `${k}=@${k}`).join(',');
+    return db.prepare(`UPDATE package_catalog SET ${fields} WHERE id=@id`).run({ ...safeData, id });
   },
   delete: (id: string) => db.prepare('UPDATE package_catalog SET activo=0 WHERE id=?').run(id),
 };
@@ -460,8 +558,11 @@ export const Nominas = {
     VALUES (@id,@asesor_id,@periodo,@ventas_count,@monto_base,@comisiones,@bonos,@total,@status)
   `).run(data),
   update: (id: string, data: any) => {
-    const fields = Object.keys(data).map(k => `${k}=@${k}`).join(',');
-    return db.prepare(`UPDATE nominas SET ${fields},updated_at=datetime('now') WHERE id=@id`).run({ ...data, id });
+    const allowed = ['asesor_id', 'periodo', 'ventas_count', 'monto_base', 'comisiones', 'bonos', 'total', 'status'];
+    const safeData = filterAllowed(data, allowed);
+    if (Object.keys(safeData).length === 0) return;
+    const fields = Object.keys(safeData).map(k => `${k}=@${k}`).join(',');
+    return db.prepare(`UPDATE nominas SET ${fields},updated_at=datetime('now') WHERE id=@id`).run({ ...safeData, id });
   },
 };
 
@@ -472,8 +573,11 @@ export const Territories = {
     VALUES (@id,@nombre,@descripcion,@asesor_id,@color,@poligono)
   `).run(data),
   update: (id: string, data: any) => {
-    const fields = Object.keys(data).map(k => `${k}=@${k}`).join(',');
-    return db.prepare(`UPDATE territories SET ${fields} WHERE id=@id`).run({ ...data, id });
+    const allowed = ['nombre', 'descripcion', 'asesor_id', 'color', 'poligono'];
+    const safeData = filterAllowed(data, allowed);
+    if (Object.keys(safeData).length === 0) return;
+    const fields = Object.keys(safeData).map(k => `${k}=@${k}`).join(',');
+    return db.prepare(`UPDATE territories SET ${fields} WHERE id=@id`).run({ ...safeData, id });
   },
   delete: (id: string) => db.prepare('DELETE FROM territories WHERE id=?').run(id),
 };
@@ -485,8 +589,11 @@ export const ValidationRequests = {
     VALUES (@id,@sale_id,@client_name,@client_phone,@status,@notas)
   `).run(data),
   update: (id: string, data: any) => {
-    const fields = Object.keys(data).map(k => `${k}=@${k}`).join(',');
-    return db.prepare(`UPDATE validation_requests SET ${fields},updated_at=datetime('now') WHERE id=@id`).run({ ...data, id });
+    const allowed = ['sale_id', 'client_name', 'client_phone', 'status', 'resultado', 'notas'];
+    const safeData = filterAllowed(data, allowed);
+    if (Object.keys(safeData).length === 0) return;
+    const fields = Object.keys(safeData).map(k => `${k}=@${k}`).join(',');
+    return db.prepare(`UPDATE validation_requests SET ${fields},updated_at=datetime('now') WHERE id=@id`).run({ ...safeData, id });
   },
 };
 
@@ -497,4 +604,76 @@ export const Announcements = {
     VALUES (@id,@titulo,@contenido,@tipo,@autor_id)
   `).run(data),
   delete: (id: string) => db.prepare('UPDATE announcements SET activo=0 WHERE id=?').run(id),
+};
+
+export const AutomatixDb = {
+  // Automation Rules
+  getRules: () => db.prepare('SELECT * FROM automation_rules WHERE active=1 ORDER BY created_at DESC').all(),
+  getAllRules: () => db.prepare('SELECT * FROM automation_rules ORDER BY created_at DESC').all(),
+  createRule: (data: any) => db.prepare(`
+    INSERT INTO automation_rules (id, name, event, condition_field, condition_op, condition_value, action_type, action_payload, active)
+    VALUES (@id, @name, @event, @condition_field, @condition_op, @condition_value, @action_type, @action_payload, @active)
+  `).run({ active: 1, condition_field: null, condition_op: null, condition_value: null, action_payload: null, ...data }),
+  updateRule: (id: string, data: any) => {
+    const allowed = ['name', 'event', 'condition_field', 'condition_op', 'condition_value', 'action_type', 'action_payload', 'active'];
+    const safeData = filterAllowed(data, allowed);
+    if (Object.keys(safeData).length === 0) return;
+    const fields = Object.keys(safeData).map(k => `${k}=@${k}`).join(',');
+    return db.prepare(`UPDATE automation_rules SET ${fields} WHERE id=@id`).run({ ...safeData, id });
+  },
+  deleteRule: (id: string) => db.prepare('DELETE FROM automation_rules WHERE id=?').run(id),
+
+  // Scheduled Tasks
+  getPendingTasks: () => db.prepare("SELECT * FROM scheduled_tasks WHERE status='pending' AND execute_at <= datetime('now') ORDER BY priority='CRITICAL' DESC, priority='HIGH' DESC, priority='NORMAL' DESC, priority='LOW' DESC, execute_at ASC").all(),
+  getTasks: (limit = 100) => db.prepare('SELECT * FROM scheduled_tasks ORDER BY created_at DESC LIMIT ?').all(limit),
+  createTask: (data: any) => db.prepare(`
+    INSERT INTO scheduled_tasks (id, task_type, priority, status, execute_at, payload, retries, max_retries, error_msg)
+    VALUES (@id, @task_type, @priority, @status, @execute_at, @payload, @retries, @max_retries, @error_msg)
+  `).run({ status: 'pending', priority: 'NORMAL', retries: 0, max_retries: 5, execute_at: new Date().toISOString(), error_msg: null, payload: null, ...data }),
+  updateTask: (id: string, data: any) => {
+    const allowed = ['priority', 'status', 'execute_at', 'payload', 'retries', 'max_retries', 'error_msg'];
+    const safeData = filterAllowed(data, allowed);
+    if (Object.keys(safeData).length === 0) return;
+    const fields = Object.keys(safeData).map(k => `${k}=@${k}`).join(',');
+    return db.prepare(`UPDATE scheduled_tasks SET ${fields}, updated_at=datetime('now') WHERE id=@id`).run({ ...safeData, id });
+  },
+  deleteTask: (id: string) => db.prepare('DELETE FROM scheduled_tasks WHERE id=?').run(id),
+
+  // Workflow Runs
+  createWorkflowRun: (data: any) => db.prepare(`
+    INSERT INTO workflow_runs (id, rule_id, event_id, status, details)
+    VALUES (@id, @rule_id, @event_id, @status, @details)
+  `).run({ status: 'running', details: null, ...data }),
+  updateWorkflowRun: (id: string, status: string, details: string) => db.prepare(`
+    UPDATE workflow_runs SET status=?, details=? WHERE id=?
+  `).run(status, details, id),
+  getWorkflowRuns: (limit = 100) => db.prepare('SELECT * FROM workflow_runs ORDER BY created_at DESC LIMIT ?').all(limit),
+
+  // Logs
+  logTask: (taskId: string, status: string, message: string) => db.prepare(`
+    INSERT INTO task_logs (task_id, status, message) VALUES (?, ?, ?)
+  `).run(taskId, status, message),
+  getTaskLogs: (taskId: string) => db.prepare('SELECT * FROM task_logs WHERE task_id=? ORDER BY created_at DESC').all(taskId),
+  getAllTaskLogs: (limit = 100) => db.prepare('SELECT * FROM task_logs ORDER BY created_at DESC LIMIT ?').all(limit),
+
+  logEvent: (eventName: string, payload: any) => db.prepare(`
+    INSERT INTO event_logs (event_name, payload) VALUES (?, ?)
+  `).run(eventName, typeof payload === 'string' ? payload : JSON.stringify(payload)),
+  getEventLogs: (limit = 100) => db.prepare('SELECT * FROM event_logs ORDER BY created_at DESC LIMIT ?').all(limit),
+
+  // Dead Letter Queue
+  addToDLQ: (data: any) => db.prepare(`
+    INSERT INTO dead_letter_queue (id, task_type, priority, payload, error_msg)
+    VALUES (@id, @task_type, @priority, @payload, @error_msg)
+  `).run(data),
+  getDLQ: () => db.prepare('SELECT * FROM dead_letter_queue ORDER BY failed_at DESC').all(),
+  removeFromDLQ: (id: string) => db.prepare('DELETE FROM dead_letter_queue WHERE id=?').run(id),
+  getDLQById: (id: string) => db.prepare('SELECT * FROM dead_letter_queue WHERE id=?').get(id),
+
+  // Retry History
+  logRetry: (data: any) => db.prepare(`
+    INSERT INTO retry_history (task_id, attempt, error_msg, scheduled_retry_at)
+    VALUES (@task_id, @attempt, @error_msg, @scheduled_retry_at)
+  `).run(data),
+  getRetryHistory: (taskId: string) => db.prepare('SELECT * FROM retry_history WHERE task_id=? ORDER BY created_at ASC').all(taskId),
 };

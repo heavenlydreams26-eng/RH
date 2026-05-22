@@ -1,8 +1,15 @@
 import React, { useState } from 'react';
 import { ArrowLeft, Zap, CheckCircle2, Search, Clock } from 'lucide-react';
 
-// Use same mock data structure as the CRM for consistency
-import { ClientData } from './MyClientsView';
+export interface ClientData {
+  id: string;
+  name: string;
+  phone: string;
+  package: string;
+  status: string;
+  notes: string;
+  date: string;
+}
 
 export default function DirectValidationView({ onBack }: { onBack: () => void }) {
   const pendingSales: ClientData[] = JSON.parse(localStorage.getItem('adhdreams_sales') || '[]')

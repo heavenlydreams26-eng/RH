@@ -1,9 +1,30 @@
-import React, { useState } from 'react';
-import { Bot, ChevronRight, FileSignature, Users, Zap } from 'lucide-react';
-import NewSaleForm from './NewSaleForm';
-import MyClientsView from './MyClientsView';
-import DirectValidationView from './DirectValidationView';
+import React, { useState, Suspense, lazy } from 'react';
+import { Bot, ChevronRight, FileSignature, Users, Zap, Loader2 } from 'lucide-react';
 import { CyberIcon, CyberColor } from '../ui/CyberIcon';
+
+// ── Lazy-loaded subviews ── reduce initial bundle from ~1.2 MB → small chunks
+const NewSaleForm       = lazy(() => import('./NewSaleForm'));
+const MyClientsView     = lazy(() => import('./MyClientsView'));
+const DirectValidationView = lazy(() => import('./DirectValidationView'));
+
+/** Glowing cyberpunk loading placeholder shown while subview chunks download */
+function SectionLoader({ message = 'Cargando módulo...' }: { message?: string }) {
+  return (
+    <div className="flex flex-col items-center justify-center w-full min-h-[60vh] gap-6 animate-in fade-in duration-500">
+      <div className="relative">
+        <div className="w-16 h-16 rounded-full border-2 border-cyber-neon/30 flex items-center justify-center">
+          <Loader2 className="w-8 h-8 text-cyber-neon animate-spin drop-shadow-[0_0_12px_rgba(0,229,255,0.8)]" />
+        </div>
+        <div className="absolute inset-0 rounded-full border border-cyber-neon/20 animate-ping" />
+      </div>
+      <div className="text-center space-y-2">
+        <p className="text-cyber-neon text-xs font-bold uppercase tracking-widest text-glow">{message}</p>
+        <p className="text-cyber-electric/40 text-[10px] font-mono">Inicializando nodos del sistema...</p>
+      </div>
+    </div>
+  );
+}
+
 
 export default function CaptureValidation() {
   const [activeView, setActiveView] = useState<'menu' | 'new_sale' | 'my_clients' | 'direct_validation'>('menu');

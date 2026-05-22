@@ -1,6 +1,7 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
+import localforage from 'localforage';
 import { PACKAGE_CATALOG, PackageCatalogItem, ClientType, ServiceSegment, ProductCategory } from '../../configs/package-catalog';
-import { ChevronRight, ChevronLeft, CheckCircle2, FileText, Download, Upload, User, MapPin, Wifi, Tv, Phone, Loader2, MessageCircle, X, ScanLine, Sparkles, CheckCircle, AlertCircle } from 'lucide-react';
+import { ChevronRight, ChevronLeft, CheckCircle2, FileText, Download, Upload, User, MapPin, Wifi, Tv, Phone, Loader2, MessageCircle, X, ScanLine, Sparkles, CheckCircle, AlertCircle, RotateCcw, Save } from 'lucide-react';
 import { chatUrl } from '../../lib/channels';
 import { cn, formatCurrency } from '../../lib/utils';
 import { AnimatedCheckbox } from '../ui/AnimatedCheckbox';
@@ -22,6 +23,7 @@ interface CustomerCaptureData {
   tipoCliente: ClientType;
   tipoServicio: ServiceSegment;
   categoriaProducto: ProductCategory;
+  asesorNombre?: string;
 
   // OCR Data
   ineFrente?: string;
@@ -90,18 +92,42 @@ const PLATAFORMAS_ADICIONALES = [
   { id: 'f1_tv', provider: 'F1 TV', name: 'Suscripción F1 TV Pro', price: 129 },
 ];
 
-export default function NewSaleForm({ onBack }: { onBack: () => void }) {
-  const [step, setStep] = useState(1);
-  const [form, setForm] = useState<Partial<CustomerCaptureData>>({
+const DRAFT_KEY = 'hd_new_sale_draft';
+
+function getCurrentUserNombre(): string {
+  try {
+    const s = localStorage.getItem('hd_session');
+    if (s) {
+      const parsed = JSON.parse(s);
+      return parsed.nombre || parsed.displayName || parsed.username || 'Usuario';
+    }
+    return 'Usuario';
+  } catch {
+    return 'Usuario';
+  }
+}
+
+function generateDefaultForm(): Partial<CustomerCaptureData> {
+  return {
     folio: `FOL-${Math.floor(Math.random() * 1000000)}`,
     fechaSolicitud: new Date().toISOString().split('T')[0],
+    asesorNombre: getCurrentUserNombre(),
     tipoCliente: 'linea_nueva',
     tipoServicio: 'residencial',
     categoriaProducto: 'infinitum_puro',
     streamingElegido: 'ninguno',
     mismaDireccionIne: true,
-    coordenadas: '19.432608, -99.133209' // Default CDMX Zocalo
-  });
+    coordenadas: '19.432608, -99.133209',
+  };
+}
+
+export default function NewSaleForm({ onBack }: { onBack: () => void }) {
+  const [step, setStep] = useState(1);
+  const [form, setForm] = useState<Partial<CustomerCaptureData>>(generateDefaultForm());
+  const [draftLoaded, setDraftLoaded] = useState(false);
+  const [hasDraft, setHasDraft] = useState(false);
+  const [lastSaved, setLastSaved] = useState<Date | null>(null);
+  const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   
   const [isOcrLoading, setIsOcrLoading] = useState(false);
   const [ocrProgress, setOcrProgress] = useState(0);
@@ -110,6 +136,51 @@ export default function NewSaleForm({ onBack }: { onBack: () => void }) {
   const [ocrBgMessage, setOcrBgMessage] = useState<string>('');
   const [ocrBgFieldsCount, setOcrBgFieldsCount] = useState(0);
   const [isLoading, setIsLoading] = useState(false);
+
+  // ── PERSISTENCIA: cargar borrador al montar ───────────────────────────────
+  useEffect(() => {
+    (async () => {
+      try {
+        const draft = await localforage.getItem<{ form: Partial<CustomerCaptureData>; step: number }>(DRAFT_KEY);
+        if (draft && draft.form) {
+          setForm(draft.form);
+          setStep(draft.step || 1);
+          setHasDraft(true);
+          toast.info('📋 Borrador recuperado — continúa donde lo dejaste.', { duration: 4000 });
+        }
+      } catch {
+        // Si falla, iniciamos limpio
+      } finally {
+        setDraftLoaded(true);
+      }
+    })();
+  }, []);
+
+  // ── PERSISTENCIA: auto-guardar con debounce al cambiar form o step ────────
+  useEffect(() => {
+    if (!draftLoaded) return; // No guardar hasta que cargue el draft inicial
+    if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
+    autoSaveTimerRef.current = setTimeout(async () => {
+      try {
+        await localforage.setItem(DRAFT_KEY, { form, step });
+        setHasDraft(true);
+        setLastSaved(new Date());
+      } catch { /* silencioso */ }
+    }, 600); // Debounce 600ms para no saturar IndexedDB
+    return () => { if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current); };
+  }, [form, step, draftLoaded]);
+
+  // ── PERSISTENCIA: descartar borrador ────────────────────────────────────
+  const discardDraft = useCallback(async () => {
+    try {
+      await localforage.removeItem(DRAFT_KEY);
+      setForm(generateDefaultForm());
+      setStep(1);
+      setHasDraft(false);
+      setLastSaved(null);
+      toast.success('Borrador descartado. Formulario limpio.');
+    } catch { /* silencioso */ }
+  }, []);
 
   const [showAnexo, setShowAnexo] = useState(false);
 
@@ -659,11 +730,11 @@ const exportToPDF = async (): Promise<string | undefined> => {
         numero_a_portar: form.numeroAPortar || null,
         compania_actual: form.companiaActual || null,
         asesor_id: getCurrentUserId(),
-        asesor_nombre: null as string | null,
+        asesor_nombre: form.asesorNombre || 'Usuario',
         zona: null as string | null,
         notas: null as string | null,
         status: 'pendiente',
-        fecha_solicitud: new Date().toISOString(),
+        fecha_solicitud: form.fechaSolicitud || new Date().toISOString(),
         contrato_pdf: contratoPdfBase64 || null,
         metadata: JSON.stringify(form),
       };
@@ -682,6 +753,8 @@ const exportToPDF = async (): Promise<string | undefined> => {
         throw new Error(err.error || `Error del servidor (${apiRes.status})`);
       }
       
+      // Limpiar borrador local tras guardar exitosamente
+      try { await localforage.removeItem(DRAFT_KEY); } catch { /* silencioso */ }
       toast.success('Venta registrada con éxito en el sistema.');
       onBack();
     } catch (err: any) {
@@ -720,6 +793,24 @@ const exportToPDF = async (): Promise<string | undefined> => {
           <span className="text-slate-400">Nueva Venta</span>
           <span className="text-slate-600">/</span>
           <span className="text-cyber-neon">Paso {step} de {steps.length} · {currentStepLabel}</span>
+          <div className="ml-auto flex items-center gap-3">
+            {lastSaved && (
+              <span className="hidden sm:flex items-center gap-1 text-emerald-400/70 text-[9px] font-mono" title={`Guardado: ${lastSaved.toLocaleTimeString()}`}>
+                <Save className="w-2.5 h-2.5" />
+                Guardado {lastSaved.toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' })}
+              </span>
+            )}
+            {hasDraft && (
+              <button
+                onClick={discardDraft}
+                className="flex items-center gap-1 text-rose-400/80 hover:text-rose-400 text-[9px] font-bold uppercase tracking-widest transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-rose-400 rounded px-1"
+                title="Descartar borrador y empezar desde cero"
+              >
+                <RotateCcw className="w-2.5 h-2.5" />
+                Nuevo
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
@@ -770,6 +861,33 @@ const exportToPDF = async (): Promise<string | undefined> => {
         {step === 1 && (
           <div className="space-y-8 animate-in fade-in slide-in-from-right-4">
             
+            {/* Datos del Registro */}
+            <div className="bg-slate-950/80 border border-white/10 rounded-xl p-6 shadow-lg shadow-black/40">
+              <h2 className="text-xl font-semibold text-white flex items-center gap-2 mb-6">
+                <FileText className="w-5 h-5 text-blue-400" /> Datos del Registro
+              </h2>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-sm font-medium text-slate-400 mb-1.5">Fecha de Captura</label>
+                  <MatrixInput 
+                    type="date" 
+                    className="w-full bg-slate-950/80 border border-white/10 rounded-xl p-3 text-white focus:ring-1 focus:ring-blue-500" 
+                    value={form.fechaSolicitud || ''} 
+                    onChange={e => updateForm({ fechaSolicitud: e.target.value })} 
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-slate-400 mb-1.5">Asesor Registrante</label>
+                  <MatrixInput 
+                    type="text" 
+                    readOnly
+                    className="w-full bg-slate-900/50 border border-white/5 rounded-xl p-3 text-slate-400 cursor-not-allowed" 
+                    value={form.asesorNombre || ''} 
+                  />
+                </div>
+              </div>
+            </div>
+
             {/* OCR Section */}
             <div className="bg-slate-950/80 border border-white/10 rounded-xl p-6">
               <h2 className="text-xl font-semibold text-white flex items-center gap-2 mb-6">

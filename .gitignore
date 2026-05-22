@@ -55,3 +55,6 @@ uploads/
 # Claude worktrees & CLI config
 .claude/
 
+# Sensitive API / Service Credentials
+*credentials*.json
+server/google-vision-credentials.json

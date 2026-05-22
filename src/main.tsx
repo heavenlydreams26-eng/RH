@@ -3,6 +3,7 @@ import {createRoot} from 'react-dom/client';
 import App from './App.tsx';
 import './index.css';
 import { Toaster } from 'sonner';
+import ErrorBoundary from './components/ErrorBoundary.tsx';
 
 // Register PWA service worker
 if ('serviceWorker' in navigator) {
@@ -13,7 +14,9 @@ if ('serviceWorker' in navigator) {
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
-    <Toaster position="top-right" richColors theme="dark" />
+    <ErrorBoundary>
+      <App />
+      <Toaster position="top-right" richColors theme="dark" />
+    </ErrorBoundary>
   </StrictMode>,
 );
