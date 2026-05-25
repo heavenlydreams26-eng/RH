@@ -319,6 +319,28 @@ db.exec(`
     scheduled_retry_at TEXT NOT NULL,
     created_at  TEXT NOT NULL DEFAULT (datetime('now'))
   );
+
+  -- Base de conocimiento del agente para clientes nuevos
+  CREATE TABLE IF NOT EXISTS client_agent_knowledge (
+    id          TEXT PRIMARY KEY,
+    title       TEXT NOT NULL,
+    content     TEXT NOT NULL,
+    tags        TEXT,
+    source_url  TEXT,
+    created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at  TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
+  -- Flujos conversacionales automáticos del agente de clientes
+  CREATE TABLE IF NOT EXISTS client_agent_flows (
+    id          TEXT PRIMARY KEY,
+    name        TEXT NOT NULL,
+    trigger     TEXT NOT NULL,
+    steps       TEXT NOT NULL,
+    active      INTEGER DEFAULT 1,
+    created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at  TEXT NOT NULL DEFAULT (datetime('now'))
+  );
 `);
 
 // ─── MIGRATIONS: ventas extra columns ─────────────────────────────────────────
@@ -681,4 +703,42 @@ export const AutomatixDb = {
     VALUES (@task_id, @attempt, @error_msg, @scheduled_retry_at)
   `).run(data),
   getRetryHistory: (taskId: string) => db.prepare('SELECT * FROM retry_history WHERE task_id=? ORDER BY created_at ASC').all(taskId),
+};
+
+export const ClientAgentDb = {
+  getKnowledge: (limit = 200) => db.prepare('SELECT * FROM client_agent_knowledge ORDER BY updated_at DESC LIMIT ?').all(limit),
+  searchKnowledge: (query: string, limit = 5) => {
+    const q = `%${query.toLowerCase()}%`;
+    return db.prepare(`
+      SELECT * FROM client_agent_knowledge
+      WHERE lower(title) LIKE ? OR lower(content) LIKE ? OR lower(tags) LIKE ?
+      ORDER BY updated_at DESC
+      LIMIT ?
+    `).all(q, q, q, limit);
+  },
+  createKnowledge: (data: any) => db.prepare(`
+    INSERT INTO client_agent_knowledge (id,title,content,tags,source_url)
+    VALUES (@id,@title,@content,@tags,@source_url)
+  `).run({ tags: null, source_url: null, ...data }),
+  updateKnowledge: (id: string, data: any) => {
+    const safeData = filterAllowed(data, ['title', 'content', 'tags', 'source_url']);
+    if (Object.keys(safeData).length === 0) return;
+    const fields = Object.keys(safeData).map(k => `${k}=@${k}`).join(',');
+    return db.prepare(`UPDATE client_agent_knowledge SET ${fields},updated_at=datetime('now') WHERE id=@id`).run({ ...safeData, id });
+  },
+  deleteKnowledge: (id: string) => db.prepare('DELETE FROM client_agent_knowledge WHERE id=?').run(id),
+
+  getFlows: () => db.prepare('SELECT * FROM client_agent_flows ORDER BY created_at DESC').all(),
+  getActiveFlows: () => db.prepare('SELECT * FROM client_agent_flows WHERE active=1 ORDER BY created_at DESC').all(),
+  createFlow: (data: any) => db.prepare(`
+    INSERT INTO client_agent_flows (id,name,trigger,steps,active)
+    VALUES (@id,@name,@trigger,@steps,@active)
+  `).run({ active: 1, ...data }),
+  updateFlow: (id: string, data: any) => {
+    const safeData = filterAllowed(data, ['name', 'trigger', 'steps', 'active']);
+    if (Object.keys(safeData).length === 0) return;
+    const fields = Object.keys(safeData).map(k => `${k}=@${k}`).join(',');
+    return db.prepare(`UPDATE client_agent_flows SET ${fields},updated_at=datetime('now') WHERE id=@id`).run({ ...safeData, id });
+  },
+  deleteFlow: (id: string) => db.prepare('DELETE FROM client_agent_flows WHERE id=?').run(id),
 };

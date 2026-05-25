@@ -11,7 +11,7 @@ import db, {
   Users, Ventas, SiacRecords, Tickets, AuditLog, Settings,
   Referrals, Quotas, CommissionRules, PackageCatalog,
   Nominas, Territories, ValidationRequests, Announcements,
-  AutomatixDb
+  AutomatixDb, ClientAgentDb
 } from "./server/db";
 import { Automatix } from "./server/automatix";
 import { importSiacCSV } from "./server/siac-importer";
@@ -68,10 +68,117 @@ function parseCsvToRows(text: string): { headers: string[]; rows: Record<string,
   return { headers, rows };
 }
 
+function normalizeText(value: string): string {
+  return (value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
+function interpolateTemplate(template: string, data: Record<string, any>): string {
+  return template.replace(/\$\{([^}]+)\}/g, (_m, pathKey) => {
+    const value = String(pathKey).split('.').reduce((acc: any, key: string) => acc?.[key], data);
+    return value == null ? '' : String(value);
+  });
+}
+
+async function researchWeb(query: string): Promise<string> {
+  if (!Settings.get('client_agent_web_access')) return '';
+  const url = `https://api.duckduckgo.com/?q=${encodeURIComponent(query)}&format=json&no_redirect=1&no_html=1&skip_disambig=1`;
+  try {
+    const res = await fetch(url, { headers: { 'User-Agent': 'HeavenlyDreamsClientAgent/1.0' } });
+    if (!res.ok) return '';
+    const data: any = await res.json();
+    const answer = data.AbstractText || data.Answer || '';
+    const source = data.AbstractURL || data.AnswerType || '';
+    if (!answer) return '';
+    return `${answer}${source ? `\nFuente: ${source}` : ''}`;
+  } catch {
+    return '';
+  }
+}
+
+async function answerClientAgent(message: string, context: Record<string, any> = {}) {
+  const text = message.trim();
+  const q = normalizeText(text);
+  const flows = ClientAgentDb.getActiveFlows() as any[];
+  const flow = flows.find(f => q.includes(normalizeText(f.trigger)));
+  if (flow) {
+    let steps: any[] = [];
+    try { steps = JSON.parse(flow.steps || '[]'); } catch {}
+    const body = steps.map((s: any, i: number) => {
+      const raw = typeof s === 'string' ? s : (s.text || s.message || '');
+      return `${i + 1}. ${interpolateTemplate(raw, context)}`;
+    }).filter(Boolean).join('\n');
+    return {
+      answer: body || `Flujo "${flow.name}" activado. Un asesor dará seguimiento.`,
+      source: 'flow',
+      flowId: flow.id,
+    };
+  }
+
+  const kb = ClientAgentDb.searchKnowledge(q, 4) as any[];
+  if (kb.length > 0) {
+    const answer = kb.map((item, idx) => `${idx + 1}. ${item.title}: ${item.content}`).join('\n\n');
+    return { answer, source: 'knowledge', matches: kb.map(k => k.id) };
+  }
+
+  const folioMatch = text.match(/\b(\d{6,12})\b/);
+  if (folioMatch) {
+    const siac = SiacRecords.getByFolio(folioMatch[1]) as any;
+    if (siac) {
+      return {
+        source: 'database',
+        answer:
+          `Encontré el folio SIAC ${siac.folio_siac}.\n` +
+          `Estatus: ${siac.estatus_siac || 'N/D'}\n` +
+          `Paquete: ${siac.paquete || 'N/D'}\n` +
+          `Fecha captura: ${siac.fecha_captura || 'N/D'}`,
+      };
+    }
+  }
+
+  const phone = text.replace(/\D/g, '');
+  if (phone.length >= 10) {
+    const sale = db.prepare(`
+      SELECT folio, nombres, apellidos, status, plan, fecha_solicitud
+      FROM ventas
+      WHERE telefono LIKE ? OR telefono_titular LIKE ?
+      ORDER BY created_at DESC LIMIT 1
+    `).get(`%${phone.slice(-10)}%`, `%${phone.slice(-10)}%`) as any;
+    if (sale) {
+      return {
+        source: 'database',
+        answer:
+          `Encontré la solicitud de ${sale.nombres || 'cliente'} ${sale.apellidos || ''}.\n` +
+          `Folio: ${sale.folio || 'N/D'}\n` +
+          `Estatus: ${sale.status || 'pendiente'}\n` +
+          `Plan: ${sale.plan || 'N/D'}\n` +
+          `Fecha: ${sale.fecha_solicitud || 'N/D'}`,
+      };
+    }
+  }
+
+  const web = await researchWeb(text);
+  if (web) {
+    return {
+      source: 'web',
+      answer: `No lo tenía en mi base local, investigué en la red y encontré:\n${web}\n\nTe recomiendo validar esta información con un asesor antes de cerrar una venta.`,
+    };
+  }
+
+  return {
+    source: 'fallback',
+    answer: 'No tengo esa información todavía en mi base. Ya quedó detectado como tema por alimentar; puedo canalizarlo con un asesor o puedes agregarlo a la base de conocimiento del agente.',
+  };
+}
+
 const ALLOWED_TABLES = [
   'users', 'ventas', 'siac_records', 'tickets', 'referrals',
   'territories', 'nominas', 'announcements', 'package_catalog',
   'commission_rules', 'quotas', 'validation_requests',
+  'client_agent_knowledge', 'client_agent_flows',
 ];
 
 async function startServer() {
@@ -678,11 +785,12 @@ async function startServer() {
     archivero:   { active: false, lastRun: null, processed: 0, errors: 0 },
     consultor:   { active: false, lastRun: null, processed: 0, errors: 0 },
     validador:   { active: false, lastRun: null, processed: 0, errors: 0 },
+    clientes:    { active: false, lastRun: null, processed: 0, errors: 0 },
   };
 
   const agentTimers: Record<string, ReturnType<typeof setInterval> | null> = {
     operativo: null, habilidades: null,
-    capturista: null, archivero: null, consultor: null, validador: null,
+    capturista: null, archivero: null, consultor: null, validador: null, clientes: null,
   };
 
   // ── Helpers compartidos por agentes ──────────────────────
@@ -796,6 +904,43 @@ async function startServer() {
     agentState.habilidades.processed++;
   }
 
+  function isStructuredCapture(body: string) {
+    const normalized = normalizeText(body);
+    return normalized.includes('nombre:') && (normalized.includes('telefono:') || normalized.includes('tel:'));
+  }
+
+  function isFolioQuery(body: string) {
+    const normalized = normalizeText(body);
+    return normalized.startsWith('folio ') || normalized.startsWith('consulta ')
+      || normalized.startsWith('estatus ') || normalized.includes('mi folio');
+  }
+
+  async function runClientesAgent() {
+    const waMsgs = (getRecentMessages(50) as AnyChannelMsg[]).map(m => ({ ...m, channel: m.channel || 'whatsapp' }));
+    const tgMsgs = (getTelegramMessages(50) as AnyChannelMsg[]).map(m => ({ ...m, channel: m.channel || 'telegram' }));
+    const allMsgs = [...waMsgs, ...tgMsgs];
+    const lastTsKey = 'agent_clientes_last_ts';
+    const lastTs = parseInt(Settings.get(lastTsKey) || '0');
+    const newMsgs = allMsgs.filter(m => m.timestamp > lastTs);
+
+    for (const msg of newMsgs) {
+      if (!msg.body?.trim() || msg.body.trim().length < 3) continue;
+      if (isStructuredCapture(msg.body) || isFolioQuery(msg.body)) continue;
+      try {
+        const result = await answerClientAgent(msg.body, { channel: msg.channel, from: msg.fromName });
+        await replyToMsg(msg, result.answer);
+        agentState.clientes.processed++;
+      } catch {
+        agentState.clientes.errors++;
+      }
+    }
+
+    if (newMsgs.length > 0) {
+      Settings.set(lastTsKey, String(Math.max(...newMsgs.map(m => m.timestamp))));
+    }
+    agentState.clientes.lastRun = new Date().toISOString();
+  }
+
   // Registrar handler en tiempo real para Telegram (respuesta inmediata sin esperar el poll de 30s)
   setTelegramMessageHandler(async (msg: TgMessage) => {
     if (agentState.operativo.active || agentState.capturista.active) {
@@ -856,6 +1001,18 @@ async function startServer() {
         }
       }
     }
+    if (agentState.clientes.active) {
+      if (!msg.body?.trim() || msg.body.trim().length < 3) return;
+      if (isStructuredCapture(msg.body) || isFolioQuery(msg.body)) return;
+      try {
+        const result = await answerClientAgent(msg.body, { channel: 'telegram', from: msg.fromName });
+        await sendTelegramMessage(msg.chatId, result.answer);
+        agentState.clientes.processed++;
+        agentState.clientes.lastRun = new Date().toISOString();
+      } catch {
+        agentState.clientes.errors++;
+      }
+    }
   });
 
   const AGENT_RUNNERS: Record<string, () => Promise<void>> = {
@@ -863,6 +1020,7 @@ async function startServer() {
     habilidades: runHabilidadesAgent,
     capturista: runCapturistaAgent,
     consultor: runConsultorAgent,
+    clientes: runClientesAgent,
     archivero: async () => { agentState.archivero.lastRun = new Date().toISOString(); },
     validador: async () => { agentState.validador.lastRun = new Date().toISOString(); },
   };
@@ -1124,6 +1282,91 @@ async function startServer() {
       whatsapp: getWhatsAppStatus(),
       telegram: getTelegramStatus()
     });
+  }));
+
+  // ── CLIENT AGENT: FLOWS, KNOWLEDGE AND CHAT ──────────────
+  app.get("/api/client-agent/knowledge", wrap((_req: any, res: any) => {
+    res.json(ClientAgentDb.getKnowledge());
+  }));
+
+  app.post("/api/client-agent/knowledge", wrap((req: any, res: any) => {
+    const title = String(req.body.title || '').trim();
+    const content = String(req.body.content || '').trim();
+    if (!title || !content) return res.status(400).json({ error: 'Título y contenido son requeridos' });
+    const data = {
+      id: randomUUID(),
+      title,
+      content,
+      tags: req.body.tags || null,
+      source_url: req.body.source_url || null,
+    };
+    ClientAgentDb.createKnowledge(data);
+    AuditLog.insert({ accion: 'CREATE_CLIENT_AGENT_KNOWLEDGE', entidad: 'client_agent_knowledge', entidad_id: data.id, user_id: req.user?.uid || null, user_nombre: req.user?.nombre || null, detalle: title });
+    res.json({ ok: true, item: data });
+  }));
+
+  app.put("/api/client-agent/knowledge/:id", wrap((req: any, res: any) => {
+    ClientAgentDb.updateKnowledge(req.params.id, req.body);
+    res.json({ ok: true });
+  }));
+
+  app.delete("/api/client-agent/knowledge/:id", wrap((req: any, res: any) => {
+    ClientAgentDb.deleteKnowledge(req.params.id);
+    res.json({ ok: true });
+  }));
+
+  app.get("/api/client-agent/flows", wrap((_req: any, res: any) => {
+    res.json(ClientAgentDb.getFlows());
+  }));
+
+  app.post("/api/client-agent/flows", wrap((req: any, res: any) => {
+    const name = String(req.body.name || '').trim();
+    const trigger = String(req.body.trigger || '').trim();
+    const steps = Array.isArray(req.body.steps) ? JSON.stringify(req.body.steps) : String(req.body.steps || '[]');
+    if (!name || !trigger) return res.status(400).json({ error: 'Nombre y disparador son requeridos' });
+    const data = {
+      id: randomUUID(),
+      name,
+      trigger,
+      steps,
+      active: req.body.active === false ? 0 : 1,
+    };
+    ClientAgentDb.createFlow(data);
+    AuditLog.insert({ accion: 'CREATE_CLIENT_AGENT_FLOW', entidad: 'client_agent_flows', entidad_id: data.id, user_id: req.user?.uid || null, user_nombre: req.user?.nombre || null, detalle: name });
+    res.json({ ok: true, flow: data });
+  }));
+
+  app.put("/api/client-agent/flows/:id", wrap((req: any, res: any) => {
+    const body = { ...req.body };
+    if (Array.isArray(body.steps)) body.steps = JSON.stringify(body.steps);
+    if (typeof body.active === 'boolean') body.active = body.active ? 1 : 0;
+    ClientAgentDb.updateFlow(req.params.id, body);
+    res.json({ ok: true });
+  }));
+
+  app.delete("/api/client-agent/flows/:id", wrap((req: any, res: any) => {
+    ClientAgentDb.deleteFlow(req.params.id);
+    res.json({ ok: true });
+  }));
+
+  app.get("/api/client-agent/settings", wrap((_req: any, res: any) => {
+    res.json({ webAccess: Settings.get('client_agent_web_access') === '1' });
+  }));
+
+  app.put("/api/client-agent/settings", wrap((req: any, res: any) => {
+    Settings.set('client_agent_web_access', req.body.webAccess ? '1' : '');
+    res.json({ ok: true, webAccess: !!req.body.webAccess });
+  }));
+
+  app.post("/api/client-agent/chat", wrap(async (req: any, res: any) => {
+    const message = String(req.body.message || '').trim();
+    if (!message) return res.status(400).json({ error: 'Mensaje requerido' });
+    const result = await answerClientAgent(message, {
+      client: req.body.client || {},
+      channel: req.body.channel || 'app',
+      from: req.body.from || req.user?.nombre || 'Usuario',
+    });
+    res.json(result);
   }));
 
   // ── EMAIL DOMAIN VALIDATION (DNS MX check, no email sent) ──
