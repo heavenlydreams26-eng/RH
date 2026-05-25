@@ -67,6 +67,16 @@ interface Stats {
   memoryUsage: number;
 }
 
+function getSessionAuthHeaders(json = false): HeadersInit {
+  const headers: Record<string, string> = json ? { 'Content-Type': 'application/json' } : {};
+  try {
+    const session = JSON.parse(localStorage.getItem('hd_session') || '{}');
+    const token = session?.token || localStorage.getItem('hd_auth_token');
+    if (token) headers.Authorization = `Bearer ${token}`;
+  } catch {}
+  return headers;
+}
+
 export default function AutomatixDashboard() {
   const [rules, setRules] = useState<Rule[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -103,7 +113,7 @@ export default function AutomatixDashboard() {
   const fetchData = async () => {
     setIsRefreshing(true);
     try {
-      const headers = { 'Authorization': `Bearer ${localStorage.getItem('token')}` };
+      const headers = getSessionAuthHeaders();
       
       const [rulesRes, tasksRes, dlqRes, logsRes, statsRes, channelsRes] = await Promise.all([
         fetch('/api/automatix/rules', { headers }),
@@ -139,13 +149,9 @@ export default function AutomatixDashboard() {
     if (!newRuleName.trim()) return;
 
     try {
-      const token = localStorage.getItem('token');
       const response = await fetch('/api/automatix/rules', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
-        },
+        headers: getSessionAuthHeaders(true),
         body: JSON.stringify({
           name: newRuleName,
           event: newRuleEvent,
@@ -175,7 +181,7 @@ export default function AutomatixDashboard() {
     try {
       const response = await fetch(`/api/automatix/rules/${id}`, {
         method: 'DELETE',
-        headers: { 'Authorization': `Bearer ${localStorage.getItem('token')}` }
+        headers: getSessionAuthHeaders()
       });
       if (response.ok) fetchData();
     } catch (err) {
@@ -187,10 +193,7 @@ export default function AutomatixDashboard() {
     try {
       const response = await fetch(`/api/automatix/rules/${rule.id}`, {
         method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${localStorage.getItem('token')}`
-        },
+        headers: getSessionAuthHeaders(true),
         body: JSON.stringify({ active: rule.active === 1 ? 0 : 1 })
       });
       if (response.ok) fetchData();
@@ -203,7 +206,7 @@ export default function AutomatixDashboard() {
     try {
       const response = await fetch(`/api/automatix/dlq/retry/${id}`, {
         method: 'POST',
-        headers: { 'Authorization': `Bearer ${localStorage.getItem('token')}` }
+        headers: getSessionAuthHeaders()
       });
       if (response.ok) fetchData();
     } catch (err) {
@@ -216,7 +219,7 @@ export default function AutomatixDashboard() {
     try {
       const response = await fetch(`/api/automatix/dlq/${id}`, {
         method: 'DELETE',
-        headers: { 'Authorization': `Bearer ${localStorage.getItem('token')}` }
+        headers: getSessionAuthHeaders()
       });
       if (response.ok) fetchData();
     } catch (err) {

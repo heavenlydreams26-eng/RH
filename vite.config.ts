@@ -20,18 +20,20 @@ export default defineConfig(({mode}) => {
     },
     build: {
       target: 'esnext',
+      minify: 'esbuild',
       sourcemap: false,
       chunkSizeWarningLimit: 1000,
+      reportCompressedSize: true,
+      cssCodeSplit: true,
       rollupOptions: {
         output: {
           manualChunks: {
-            'vendor-react': ['react', 'react-dom'],
             'vendor-ui': ['lucide-react', 'sonner', 'clsx', 'tailwind-merge'],
             'vendor-charts': ['recharts'],
+            'vendor-maplibre': ['maplibre-gl'],
             'vendor-zip': ['jszip'],
             'vendor-pdf': ['jspdf', 'html2canvas'],
             'vendor-motion': ['motion'],
-            'vendor-qr': ['qrcode'],
           },
         },
       },

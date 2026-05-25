@@ -26,12 +26,12 @@ function getGeminiKey(): string { return Settings.get('gemini_api_key') || proce
 function getOpenaiKey(): string { return Settings.get('openai_api_key') || process.env.OPENAI_API_KEY || ''; }
 function getOllamaUrl(): string { return Settings.get('ollama_url') || process.env.OLLAMA_URL || ''; }
 function getOllamaKey(): string { return Settings.get('ollama_api_key') || process.env.OLLAMA_API_KEY || ''; }
-function getOllamaModel(): string { return Settings.get('ollama_model') || process.env.OLLAMA_MODEL || 'llava'; }
-function getOcrPrimary(): string { return (Settings.get('ocr_primary') || process.env.OCR_PRIMARY || 'gemini').toLowerCase(); }
+function getOllamaModel(): string { return Settings.get('ollama_model') || process.env.OLLAMA_MODEL || 'llava-phi3'; }
+function getOcrPrimary(): string { return (Settings.get('ocr_primary') || process.env.OCR_PRIMARY || 'ollama').toLowerCase(); }
 
-const GEMINI_MODEL    = 'gemini-2.5-flash';
+const GEMINI_MODEL    = 'gemini-1.5-flash';
 const OPENAI_MODEL    = 'gpt-4o-mini';
-const OLLAMA_MODEL    = 'glm-ocr';
+const OLLAMA_MODEL    = 'moondream';
 
 const TIMEOUT_MS_LLM       = 45_000;  // 45s para GPT/Claude
 const TIMEOUT_MS_TESSERACT = 60_000;  // 60s para tesseract local

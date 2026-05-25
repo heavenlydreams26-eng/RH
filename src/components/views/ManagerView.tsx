@@ -53,6 +53,16 @@ const SectionLoader = () => (
   </div>
 );
 
+function getSessionAuthHeaders(): HeadersInit {
+  try {
+    const session = JSON.parse(localStorage.getItem('hd_session') || '{}');
+    const token = session?.token || localStorage.getItem('hd_auth_token');
+    return token ? { Authorization: `Bearer ${token}` } : {};
+  } catch {
+    return {};
+  }
+}
+
 function NavGroup({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="mb-4">
@@ -96,11 +106,10 @@ export default function ManagerView({ role, onBack, currentUser, isLightMode, on
 
   const loadStats = async () => {
     try {
-      const token = localStorage.getItem('token');
-      const headers = token ? { 'Authorization': `Bearer ${token}` } : undefined;
+      const headers = getSessionAuthHeaders();
       const [usersRes, ventasRes, statsRes] = await Promise.all([
-        fetch('/api/users'),
-        fetch('/api/ventas'),
+        fetch('/api/users', { headers }),
+        fetch('/api/ventas', { headers }),
         fetch('/api/automatix/stats', { headers }).catch(() => null)
       ]);
       const users: any[] = usersRes.ok ? await usersRes.json() : [];
@@ -136,10 +145,11 @@ export default function ManagerView({ role, onBack, currentUser, isLightMode, on
     loadStats();
     const loadChannels = async () => {
       try {
+        const headers = getSessionAuthHeaders();
         const [ws, tgs, msgs] = await Promise.all([
-          fetch('/api/whatsapp/status').then(r => r.ok ? r.json() : null),
-          fetch('/api/telegram/status').then(r => r.ok ? r.json() : null),
-          fetch('/api/channels/messages').then(r => r.ok ? r.json() : []),
+          fetch('/api/whatsapp/status', { headers }).then(r => r.ok ? r.json() : null),
+          fetch('/api/telegram/status', { headers }).then(r => r.ok ? r.json() : null),
+          fetch('/api/channels/messages', { headers }).then(r => r.ok ? r.json() : []),
         ]);
         if (ws) setWaStatus(ws.status);
         if (tgs) setTgStatus(tgs.status);
