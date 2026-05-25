@@ -237,9 +237,11 @@ async function startServer() {
     console.log(`[SaveSale] Guardando venta Folio: ${folio}, ID: ${saleId}`);
     
     // Process file attachments
-    let ine_pdf: string | null = null, comprobante_pdf: string | null = null, contrato_pdf: string | null = null, cleanedMetadata: string | null = null;
+    let processedFiles: any = {};
+    let cleanedMetadata: string | null = null;
     try {
-      ({ ine_pdf, comprobante_pdf, contrato_pdf, cleanedMetadata } = await processVentaFiles(folio, req.body));
+      processedFiles = await processVentaFiles(folio, req.body);
+      cleanedMetadata = processedFiles.cleanedMetadata;
     } catch (e: any) {
       console.warn('[SaveSale] processVentaFiles error (non-fatal):', e?.message);
     }
@@ -268,9 +270,12 @@ async function startServer() {
       // Spread all client fields
       ...req.body,
       // Override with processed values
-      ine_pdf: ine_pdf || req.body.ine_pdf || null,
-      comprobante_pdf: comprobante_pdf || req.body.comprobante_pdf || null,
-      contrato_pdf: contrato_pdf || req.body.contrato_pdf || null,
+      ...Object.fromEntries(
+        Object.entries(processedFiles).filter(([key, value]) => key !== 'cleanedMetadata' && value)
+      ),
+      ine_pdf: processedFiles.ine_pdf || req.body.ine_pdf || null,
+      comprobante_pdf: processedFiles.comprobante_pdf || req.body.comprobante_pdf || null,
+      contrato_pdf: processedFiles.contrato_pdf || req.body.contrato_pdf || null,
       metadata,
       asesor_nombre: req.body.asesor_nombre || null,
       zona: req.body.zona || null,
@@ -320,11 +325,12 @@ async function startServer() {
     console.log(`[UpdateSale] Actualizando venta Folio: ${folio}, ID: ${saleId}`);
     
     // Procesar nuevos archivos si se envían en la actualización
-    const { ine_pdf, comprobante_pdf, contrato_pdf, cleanedMetadata } = await processVentaFiles(folio, update);
+    const processedFiles = await processVentaFiles(folio, { ...existing, ...update });
     
-    if (ine_pdf) update.ine_pdf = ine_pdf;
-    if (comprobante_pdf) update.comprobante_pdf = comprobante_pdf;
-    if (contrato_pdf) update.contrato_pdf = contrato_pdf;
+    for (const [key, value] of Object.entries(processedFiles)) {
+      if (key !== 'cleanedMetadata' && value) update[key] = value;
+    }
+    const cleanedMetadata = processedFiles.cleanedMetadata;
     if (cleanedMetadata) update.metadata = cleanedMetadata;
     
     if (update.metadata && typeof update.metadata === 'object') {
@@ -666,6 +672,8 @@ async function startServer() {
   // ── AGENTES AUTÓNOMOS ─────────────────────────────────────
   // Estado de agentes en memoria
   const agentState: Record<string, { active: boolean; lastRun: string | null; processed: number; errors: number }> = {
+    operativo:   { active: false, lastRun: null, processed: 0, errors: 0 },
+    habilidades: { active: false, lastRun: null, processed: 0, errors: 0 },
     capturista:  { active: false, lastRun: null, processed: 0, errors: 0 },
     archivero:   { active: false, lastRun: null, processed: 0, errors: 0 },
     consultor:   { active: false, lastRun: null, processed: 0, errors: 0 },
@@ -673,6 +681,7 @@ async function startServer() {
   };
 
   const agentTimers: Record<string, ReturnType<typeof setInterval> | null> = {
+    operativo: null, habilidades: null,
     capturista: null, archivero: null, consultor: null, validador: null,
   };
 
@@ -772,9 +781,24 @@ async function startServer() {
     agentState.consultor.lastRun = new Date().toISOString();
   }
 
+  async function runOperativoAgent() {
+    const beforeProcessed = agentState.capturista.processed + agentState.consultor.processed;
+    const beforeErrors = agentState.capturista.errors + agentState.consultor.errors;
+    await runCapturistaAgent();
+    await runConsultorAgent();
+    agentState.operativo.processed += Math.max(0, agentState.capturista.processed + agentState.consultor.processed - beforeProcessed);
+    agentState.operativo.errors += Math.max(0, agentState.capturista.errors + agentState.consultor.errors - beforeErrors);
+    agentState.operativo.lastRun = new Date().toISOString();
+  }
+
+  async function runHabilidadesAgent() {
+    agentState.habilidades.lastRun = new Date().toISOString();
+    agentState.habilidades.processed++;
+  }
+
   // Registrar handler en tiempo real para Telegram (respuesta inmediata sin esperar el poll de 30s)
   setTelegramMessageHandler(async (msg: TgMessage) => {
-    if (agentState.capturista.active) {
+    if (agentState.operativo.active || agentState.capturista.active) {
       const body = msg.body.toLowerCase();
       if (body.includes('nombre:') && (body.includes('telefono:') || body.includes('tel:'))) {
         const nombres = extractField(msg.body, 'nombre');
@@ -795,13 +819,18 @@ async function startServer() {
             });
             await sendTelegramMessage(msg.chatId, `✅ Venta registrada para <b>${nombres}</b>. El equipo la procesará pronto.`);
             agentState.capturista.processed++;
+            if (agentState.operativo.active) agentState.operativo.processed++;
             agentState.capturista.lastRun = new Date().toISOString();
-          } catch { agentState.capturista.errors++; }
+            agentState.operativo.lastRun = new Date().toISOString();
+          } catch {
+            agentState.capturista.errors++;
+            if (agentState.operativo.active) agentState.operativo.errors++;
+          }
         }
         return;
       }
     }
-    if (agentState.consultor.active) {
+    if (agentState.operativo.active || agentState.consultor.active) {
       const body = msg.body.toLowerCase().trim();
       const isQuery = body.startsWith('folio ') || body.startsWith('consulta ')
         || body.startsWith('estatus ') || body.includes('mi folio');
@@ -815,8 +844,13 @@ async function startServer() {
           try {
             await sendTelegramMessage(msg.chatId, reply);
             agentState.consultor.processed++;
+            if (agentState.operativo.active) agentState.operativo.processed++;
             agentState.consultor.lastRun = new Date().toISOString();
-          } catch { agentState.consultor.errors++; }
+            agentState.operativo.lastRun = new Date().toISOString();
+          } catch {
+            agentState.consultor.errors++;
+            if (agentState.operativo.active) agentState.operativo.errors++;
+          }
         } else {
           await sendTelegramMessage(msg.chatId, '🔍 Envía el número de folio. Ej: <b>folio 123456</b>');
         }
@@ -825,6 +859,8 @@ async function startServer() {
   });
 
   const AGENT_RUNNERS: Record<string, () => Promise<void>> = {
+    operativo: runOperativoAgent,
+    habilidades: runHabilidadesAgent,
     capturista: runCapturistaAgent,
     consultor: runConsultorAgent,
     archivero: async () => { agentState.archivero.lastRun = new Date().toISOString(); },

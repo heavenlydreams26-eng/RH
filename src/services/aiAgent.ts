@@ -13,6 +13,9 @@ export interface OcrResult {
   apellidoMaterno: string;
   curp: string;
   folioIne: string;
+  folioSiac?: string;
+  servicio?: string;
+  proveedor?: string;
   calle: string;
   numeroExterior: string;
   numeroInterior: string;
@@ -334,6 +337,9 @@ export class CRM_AI_Agent {
         if (apMat)     result.apellidoMaterno = apMat;
         if (f.curp)            result.curp            = f.curp;
         if (f.folioIne || f.claveElector) result.folioIne = f.folioIne || f.claveElector;
+        if (f.folioSiac)       (result as any).folioSiac = f.folioSiac;
+        if (f.servicio)        (result as any).servicio = f.servicio;
+        if (f.proveedor)       (result as any).proveedor = f.proveedor;
         if (f.calle)           result.calle           = f.calle;
         if (f.numeroExterior || f.numExterior)  result.numeroExterior  = f.numeroExterior || f.numExterior;
         if (f.numeroInterior || f.numInterior)  result.numeroInterior  = f.numeroInterior || f.numInterior;

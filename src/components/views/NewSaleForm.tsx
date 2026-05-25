@@ -1,12 +1,11 @@
-import React, { useState, useRef, useEffect, useCallback } from 'react';
+import React, { Suspense, lazy, useState, useRef, useEffect, useCallback } from 'react';
 import localforage from 'localforage';
 import { PACKAGE_CATALOG, PackageCatalogItem, ClientType, ServiceSegment, ProductCategory } from '../../configs/package-catalog';
-import { ChevronRight, ChevronLeft, CheckCircle2, FileText, Download, Upload, User, MapPin, Wifi, Tv, Phone, Loader2, MessageCircle, X, ScanLine, Sparkles, CheckCircle, AlertCircle, RotateCcw, Save } from 'lucide-react';
+import { ChevronRight, ChevronLeft, ChevronDown, CheckCircle2, FileText, Download, Upload, User, MapPin, Wifi, Tv, Phone, Loader2, MessageCircle, X, ScanLine, Sparkles, CheckCircle, AlertCircle, RotateCcw, Save } from 'lucide-react';
 import { chatUrl } from '../../lib/channels';
 import { cn, formatCurrency } from '../../lib/utils';
 import { AnimatedCheckbox } from '../ui/AnimatedCheckbox';
 import { MatrixInput } from '../ui/MatrixInput';
-import { MapPicker } from '../ui/MapPicker';
 import { PortabilidadAnexo } from './PortabilidadAnexo';
 import { SiacValidator } from '../ui/SiacValidator';
 function getCurrentUserId(): string {
@@ -14,6 +13,8 @@ function getCurrentUserId(): string {
 }
 import { toast } from 'sonner';
 import { aiAgent } from '../../services/aiAgent';
+
+const MapPicker = lazy(() => import('../ui/MapPicker').then(mod => ({ default: mod.MapPicker })));
 
 interface CustomerCaptureData {
   folio: string;
@@ -42,15 +43,27 @@ interface CustomerCaptureData {
   // Address Data
   mismaDireccionIne: boolean;
   comprobanteDomicilio?: string;
+  tipoVialidad?: string;
   calle: string;
   numeroExterior: string;
   numeroInterior?: string;
+  edificio?: string;
+  depto?: string;
+  piso?: string;
+  torre?: string;
+  manzana?: string;
+  lote?: string;
+  privada?: string;
+  sector?: string;
+  etapa?: string;
+  unidadHabitacional?: string;
   codigoPostal: string;
   colonia: string;
   ciudad: string;
   delegacion: string;
   entrecalle1: string;
   entrecalle2: string;
+  referencias?: string;
   coordenadas: string;
 
   packageId: string;
@@ -117,6 +130,7 @@ function generateDefaultForm(): Partial<CustomerCaptureData> {
     categoriaProducto: 'infinitum_puro',
     streamingElegido: 'ninguno',
     mismaDireccionIne: true,
+    tipoVialidad: 'Calle',
     coordenadas: '19.432608, -99.133209',
   };
 }
@@ -136,6 +150,7 @@ export default function NewSaleForm({ onBack }: { onBack: () => void }) {
   const [ocrBgMessage, setOcrBgMessage] = useState<string>('');
   const [ocrBgFieldsCount, setOcrBgFieldsCount] = useState(0);
   const [isLoading, setIsLoading] = useState(false);
+  const [showAddressDetails, setShowAddressDetails] = useState(false);
 
   // ── PERSISTENCIA: cargar borrador al montar ───────────────────────────────
   useEffect(() => {
@@ -345,6 +360,23 @@ export default function NewSaleForm({ onBack }: { onBack: () => void }) {
   const updateForm = (updates: Partial<CustomerCaptureData>) => {
     setForm(prev => ({ ...prev, ...updates }));
   };
+
+  const optionalAddressCount = [
+    form.numeroInterior,
+    form.edificio,
+    form.depto,
+    form.piso,
+    form.torre,
+    form.manzana,
+    form.lote,
+    form.privada,
+    form.sector,
+    form.etapa,
+    form.unidadHabitacional,
+    form.entrecalle1,
+    form.entrecalle2,
+    form.referencias,
+  ].filter(Boolean).length;
 
   const getAvailablePackages = () => {
     return PACKAGE_CATALOG.filter((pkg) => {
@@ -735,6 +767,11 @@ const exportToPDF = async (): Promise<string | undefined> => {
         notas: null as string | null,
         status: 'pendiente',
         fecha_solicitud: form.fechaSolicitud || new Date().toISOString(),
+        ine_frente_pdf: form.ineFrente || null,
+        ine_reverso_pdf: form.ineReverso || null,
+        curp_pdf: form.curpDoc || null,
+        comprobante_pdf: form.comprobanteDomicilio || null,
+        captura_siac_pdf: form.capturaSiac || null,
         contrato_pdf: contratoPdfBase64 || null,
         metadata: JSON.stringify(form),
       };
@@ -1186,53 +1223,149 @@ const exportToPDF = async (): Promise<string | undefined> => {
                 )}
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
-                <div className="md:col-span-2">
-                  <label className="block text-sm font-medium text-slate-400 mb-1.5">Calle</label>
-                  <MatrixInput type="text" className="w-full bg-slate-950/80 border border-white/10 rounded-xl p-3 text-white focus:ring-1 focus:ring-blue-500" 
-                    value={form.calle || ''} onChange={e => updateForm({ calle: e.target.value })} />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-slate-400 mb-1.5">C.P.</label>
-                  <MatrixInput type="text" className="w-full bg-slate-950/80 border border-white/10 rounded-xl p-3 text-white focus:ring-1 focus:ring-blue-500" 
-                    value={form.codigoPostal || ''} onChange={e => updateForm({ codigoPostal: e.target.value })} />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-slate-400 mb-1.5">No. Exterior</label>
-                  <MatrixInput type="text" className="w-full bg-slate-950/80 border border-white/10 rounded-xl p-3 text-white focus:ring-1 focus:ring-blue-500" 
-                    value={form.numeroExterior || ''} onChange={e => updateForm({ numeroExterior: e.target.value })} />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-slate-400 mb-1.5">No. Interior</label>
-                  <MatrixInput type="text" className="w-full bg-slate-950/80 border border-white/10 rounded-xl p-3 text-white focus:ring-1 focus:ring-blue-500" 
-                    value={form.numeroInterior || ''} onChange={e => updateForm({ numeroInterior: e.target.value })} />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-slate-400 mb-1.5">Colonia</label>
-                  <MatrixInput type="text" className="w-full bg-slate-950/80 border border-white/10 rounded-xl p-3 text-white focus:ring-1 focus:ring-blue-500" 
-                    value={form.colonia || ''} onChange={e => updateForm({ colonia: e.target.value })} />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-slate-400 mb-1.5">Ciudad</label>
-                  <MatrixInput type="text" className="w-full bg-slate-950/80 border border-white/10 rounded-xl p-3 text-white focus:ring-1 focus:ring-blue-500" 
-                    value={form.ciudad || ''} onChange={e => updateForm({ ciudad: e.target.value })} />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-slate-400 mb-1.5">Delegación / Municipio</label>
-                  <MatrixInput type="text" className="w-full bg-slate-950/80 border border-white/10 rounded-xl p-3 text-white focus:ring-1 focus:ring-blue-500" 
-                    value={form.delegacion || ''} onChange={e => updateForm({ delegacion: e.target.value })} />
-                </div>
-                <div className="md:col-span-3 grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-sm font-medium text-slate-400 mb-1.5">Entrecalle 1</label>
-                    <MatrixInput type="text" className="w-full bg-slate-950/80 border border-white/10 rounded-xl p-3 text-white focus:ring-1 focus:ring-blue-500" 
-                      value={form.entrecalle1 || ''} onChange={e => updateForm({ entrecalle1: e.target.value })} />
+              <div className="space-y-4 mb-6">
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
+                  <div className="md:col-span-3">
+                    <label className="block text-xs font-medium text-slate-400 mb-1">Tipo de vialidad</label>
+                    <select
+                      className="w-full bg-slate-950/80 border border-white/10 rounded-lg px-3 py-2.5 text-white focus:ring-1 focus:ring-blue-500"
+                      value={form.tipoVialidad || 'Calle'}
+                      onChange={e => updateForm({ tipoVialidad: e.target.value })}
+                    >
+                      <option value="Calle">Calle</option>
+                      <option value="Avenida">Avenida</option>
+                      <option value="Boulevard">Boulevard</option>
+                      <option value="Calzada">Calzada</option>
+                      <option value="Privada">Privada</option>
+                      <option value="Cerrada">Cerrada</option>
+                      <option value="Andador">Andador</option>
+                      <option value="Carretera">Carretera</option>
+                    </select>
                   </div>
-                  <div>
-                    <label className="block text-sm font-medium text-slate-400 mb-1.5">Entrecalle 2</label>
-                    <MatrixInput type="text" className="w-full bg-slate-950/80 border border-white/10 rounded-xl p-3 text-white focus:ring-1 focus:ring-blue-500" 
-                      value={form.entrecalle2 || ''} onChange={e => updateForm({ entrecalle2: e.target.value })} />
+                  <div className="md:col-span-5">
+                    <label className="block text-xs font-medium text-slate-400 mb-1">Calle</label>
+                    <MatrixInput type="text" className="w-full bg-slate-950/80 border border-white/10 rounded-lg px-3 py-2.5 text-white focus:ring-1 focus:ring-blue-500" 
+                      value={form.calle || ''} onChange={e => updateForm({ calle: e.target.value })} />
                   </div>
+                  <div className="md:col-span-2">
+                    <label className="block text-xs font-medium text-slate-400 mb-1">No. Exterior</label>
+                    <MatrixInput type="text" className="w-full bg-slate-950/80 border border-white/10 rounded-lg px-3 py-2.5 text-white focus:ring-1 focus:ring-blue-500" 
+                      value={form.numeroExterior || ''} onChange={e => updateForm({ numeroExterior: e.target.value })} />
+                  </div>
+                  <div className="md:col-span-2">
+                    <label className="block text-xs font-medium text-slate-400 mb-1">C.P.</label>
+                    <MatrixInput type="text" className="w-full bg-slate-950/80 border border-white/10 rounded-lg px-3 py-2.5 text-white focus:ring-1 focus:ring-blue-500" 
+                      value={form.codigoPostal || ''} onChange={e => updateForm({ codigoPostal: e.target.value })} />
+                  </div>
+                  <div className="md:col-span-4">
+                    <label className="block text-xs font-medium text-slate-400 mb-1">Colonia</label>
+                    <MatrixInput type="text" className="w-full bg-slate-950/80 border border-white/10 rounded-lg px-3 py-2.5 text-white focus:ring-1 focus:ring-blue-500" 
+                      value={form.colonia || ''} onChange={e => updateForm({ colonia: e.target.value })} />
+                  </div>
+                  <div className="md:col-span-4">
+                    <label className="block text-xs font-medium text-slate-400 mb-1">Ciudad</label>
+                    <MatrixInput type="text" className="w-full bg-slate-950/80 border border-white/10 rounded-lg px-3 py-2.5 text-white focus:ring-1 focus:ring-blue-500" 
+                      value={form.ciudad || ''} onChange={e => updateForm({ ciudad: e.target.value })} />
+                  </div>
+                  <div className="md:col-span-4">
+                    <label className="block text-xs font-medium text-slate-400 mb-1">Delegación / Municipio</label>
+                    <MatrixInput type="text" className="w-full bg-slate-950/80 border border-white/10 rounded-lg px-3 py-2.5 text-white focus:ring-1 focus:ring-blue-500" 
+                      value={form.delegacion || ''} onChange={e => updateForm({ delegacion: e.target.value })} />
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-cyber-electric/20 bg-slate-950/35">
+                  <button
+                    type="button"
+                    onClick={() => setShowAddressDetails(value => !value)}
+                    className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left"
+                  >
+                    <span>
+                      <span className="block text-sm font-semibold text-white">Detalles opcionales del domicilio</span>
+                      <span className="block text-xs text-slate-400">
+                        {optionalAddressCount ? `${optionalAddressCount} dato${optionalAddressCount === 1 ? '' : 's'} capturado${optionalAddressCount === 1 ? '' : 's'}` : 'Depto, edificio, entrecalles y referencias'}
+                      </span>
+                    </span>
+                    <ChevronDown className={cn("w-5 h-5 text-blue-300 transition-transform", showAddressDetails && "rotate-180")} />
+                  </button>
+
+                  {showAddressDetails && (
+                    <div className="px-4 pb-4 pt-1 border-t border-cyber-electric/15 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 animate-in fade-in slide-in-from-top-1">
+                      <div>
+                        <label className="block text-xs font-medium text-slate-400 mb-1">No. Interior</label>
+                        <MatrixInput type="text" className="w-full bg-slate-950/80 border border-white/10 rounded-lg px-3 py-2.5 text-white focus:ring-1 focus:ring-blue-500" 
+                          value={form.numeroInterior || ''} onChange={e => updateForm({ numeroInterior: e.target.value })} />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-400 mb-1">Edificio</label>
+                        <MatrixInput type="text" className="w-full bg-slate-950/80 border border-white/10 rounded-lg px-3 py-2.5 text-white focus:ring-1 focus:ring-blue-500" 
+                          value={form.edificio || ''} onChange={e => updateForm({ edificio: e.target.value })} />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-400 mb-1">Dept.</label>
+                        <MatrixInput type="text" className="w-full bg-slate-950/80 border border-white/10 rounded-lg px-3 py-2.5 text-white focus:ring-1 focus:ring-blue-500" 
+                          value={form.depto || ''} onChange={e => updateForm({ depto: e.target.value })} />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-400 mb-1">Piso</label>
+                        <MatrixInput type="text" className="w-full bg-slate-950/80 border border-white/10 rounded-lg px-3 py-2.5 text-white focus:ring-1 focus:ring-blue-500" 
+                          value={form.piso || ''} onChange={e => updateForm({ piso: e.target.value })} />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-400 mb-1">Torre</label>
+                        <MatrixInput type="text" className="w-full bg-slate-950/80 border border-white/10 rounded-lg px-3 py-2.5 text-white focus:ring-1 focus:ring-blue-500" 
+                          value={form.torre || ''} onChange={e => updateForm({ torre: e.target.value })} />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-400 mb-1">Mz.</label>
+                        <MatrixInput type="text" className="w-full bg-slate-950/80 border border-white/10 rounded-lg px-3 py-2.5 text-white focus:ring-1 focus:ring-blue-500" 
+                          value={form.manzana || ''} onChange={e => updateForm({ manzana: e.target.value })} />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-400 mb-1">Lt.</label>
+                        <MatrixInput type="text" className="w-full bg-slate-950/80 border border-white/10 rounded-lg px-3 py-2.5 text-white focus:ring-1 focus:ring-blue-500" 
+                          value={form.lote || ''} onChange={e => updateForm({ lote: e.target.value })} />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-400 mb-1">Privada</label>
+                        <MatrixInput type="text" className="w-full bg-slate-950/80 border border-white/10 rounded-lg px-3 py-2.5 text-white focus:ring-1 focus:ring-blue-500" 
+                          value={form.privada || ''} onChange={e => updateForm({ privada: e.target.value })} />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-400 mb-1">Sector</label>
+                        <MatrixInput type="text" className="w-full bg-slate-950/80 border border-white/10 rounded-lg px-3 py-2.5 text-white focus:ring-1 focus:ring-blue-500" 
+                          value={form.sector || ''} onChange={e => updateForm({ sector: e.target.value })} />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-400 mb-1">Etapa</label>
+                        <MatrixInput type="text" className="w-full bg-slate-950/80 border border-white/10 rounded-lg px-3 py-2.5 text-white focus:ring-1 focus:ring-blue-500" 
+                          value={form.etapa || ''} onChange={e => updateForm({ etapa: e.target.value })} />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <label className="block text-xs font-medium text-slate-400 mb-1">Unidad Habitacional</label>
+                        <MatrixInput type="text" className="w-full bg-slate-950/80 border border-white/10 rounded-lg px-3 py-2.5 text-white focus:ring-1 focus:ring-blue-500" 
+                          value={form.unidadHabitacional || ''} onChange={e => updateForm({ unidadHabitacional: e.target.value })} />
+                      </div>
+                      <div className="lg:col-span-2">
+                        <label className="block text-xs font-medium text-slate-400 mb-1">Entrecalle 1</label>
+                        <MatrixInput type="text" className="w-full bg-slate-950/80 border border-white/10 rounded-lg px-3 py-2.5 text-white focus:ring-1 focus:ring-blue-500" 
+                          value={form.entrecalle1 || ''} onChange={e => updateForm({ entrecalle1: e.target.value })} />
+                      </div>
+                      <div className="lg:col-span-2">
+                        <label className="block text-xs font-medium text-slate-400 mb-1">Entrecalle 2</label>
+                        <MatrixInput type="text" className="w-full bg-slate-950/80 border border-white/10 rounded-lg px-3 py-2.5 text-white focus:ring-1 focus:ring-blue-500" 
+                          value={form.entrecalle2 || ''} onChange={e => updateForm({ entrecalle2: e.target.value })} />
+                      </div>
+                      <div className="sm:col-span-2 lg:col-span-4">
+                        <label className="block text-xs font-medium text-slate-400 mb-1">Referencias</label>
+                        <textarea
+                          className="w-full min-h-20 bg-slate-950/80 border border-white/10 rounded-lg px-3 py-2.5 text-white focus:ring-1 focus:ring-blue-500 resize-y"
+                          value={form.referencias || ''}
+                          onChange={e => updateForm({ referencias: e.target.value })}
+                        />
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -1241,11 +1374,18 @@ const exportToPDF = async (): Promise<string | undefined> => {
                 <label className="block text-sm font-medium text-white mb-3 flex items-center gap-2">
                   <MapPin className="w-4 h-4 text-blue-400" /> Ubicación GPS
                 </label>
-                <MapPicker
-                  coords={form.coordenadas || ''}
-                  onCoordsChange={c => updateForm({ coordenadas: c })}
-                  searchAddress={[form.calle, form.colonia, form.delegacion, form.ciudad].filter(Boolean).join(', ')}
-                />
+                <Suspense fallback={
+                  <div className="h-64 rounded-xl border border-white/10 bg-slate-950/70 flex items-center justify-center text-slate-400 text-sm">
+                    <Loader2 className="w-4 h-4 mr-2 animate-spin text-blue-400" />
+                    Cargando mapa...
+                  </div>
+                }>
+                  <MapPicker
+                    coords={form.coordenadas || ''}
+                    onCoordsChange={c => updateForm({ coordenadas: c })}
+                    searchAddress={[form.calle, form.colonia, form.delegacion, form.ciudad].filter(Boolean).join(', ')}
+                  />
+                </Suspense>
               </div>
             </div>
             
@@ -1691,9 +1831,9 @@ const exportToPDF = async (): Promise<string | undefined> => {
               <section className="mb-4">
                 <h3 className="font-bold bg-gray-200 px-2 py-1 mb-2 text-sm uppercase">📍 Domicilio de Instalación</h3>
                 <div className="grid grid-cols-1 gap-2 text-sm px-2">
-                  <div><strong>Calle y Núm:</strong> {form.calle || '[Calle]'} Ext: {form.numeroExterior || '[Ext]'} {form.numeroInterior ? `Int: ${form.numeroInterior}` : ''}</div>
+                  <div><strong>Calle y Núm:</strong> {form.tipoVialidad || 'Calle'} {form.calle || '[Calle]'} Ext: {form.numeroExterior || '[Ext]'} {form.numeroInterior ? `Int: ${form.numeroInterior}` : ''}</div>
                   <div><strong>Ubicación:</strong> Col. {form.colonia || '[Colonia]'}, {form.delegacion || '[Delegación]'}, CP {form.codigoPostal || '[CP]'}, {form.ciudad || '[Ciudad]'}</div>
-                  <div><strong>Referencias:</strong> Entre {form.entrecalle1 || '[Calle 1]'} y {form.entrecalle2 || '[Calle 2]'}</div>
+                  <div><strong>Referencias:</strong> {form.referencias || `Entre ${form.entrecalle1 || '[Calle 1]'} y ${form.entrecalle2 || '[Calle 2]'}`}</div>
                   <div><strong>GPS:</strong> {form.coordenadas || '[Coordenadas 📍]'}</div>
                 </div>
               </section>

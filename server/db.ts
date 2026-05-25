@@ -331,6 +331,11 @@ const ventasMigrations = [
   'streaming_elegido TEXT', 'plataformas_adicionales TEXT',
   'numero_a_portar TEXT', 'compania_actual TEXT',
   'folio_siac TEXT', 'servicio_siac TEXT',
+  'ine_frente_pdf TEXT', 'ine_reverso_pdf TEXT', 'curp_pdf TEXT',
+  'autorizacion_pdf TEXT', 'captura_siac_pdf TEXT',
+  'anexo_portabilidad_frente_pdf TEXT', 'anexo_portabilidad_atras_pdf TEXT',
+  'audio_llamada TEXT', 'video_firma TEXT',
+  'doc_validations TEXT',
 ];
 for (const col of ventasMigrations) {
   try { db.exec(`ALTER TABLE ventas ADD COLUMN ${col}`); } catch {}

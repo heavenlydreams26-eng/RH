@@ -16,6 +16,7 @@ export interface ProcessedFilesResult {
   comprobante_pdf: string | null;
   contrato_pdf: string | null;
   cleanedMetadata: string;
+  [key: string]: string | null;
 }
 
 /**
@@ -57,11 +58,32 @@ async function saveBase64File(
       fs.mkdirSync(folderPath, { recursive: true });
     }
 
-    // Si es PDF, guardarlo de forma directa
+    // Si es PDF, audio o video, guardarlo de forma directa
     if (mimeType.includes('pdf')) {
       const outputPath = path.join(folderPath, `${fileNameWithoutExt}.pdf`);
       fs.writeFileSync(outputPath, buffer);
       return `/uploads/ventas/${path.basename(folderPath)}/${fileNameWithoutExt}.pdf`;
+    }
+
+    if (mimeType.startsWith('audio/')) {
+      const ext = mimeType.includes('mpeg') ? 'mp3' : mimeType.split('/')[1]?.replace(/[^a-z0-9]/gi, '') || 'audio';
+      const outputPath = path.join(folderPath, `${fileNameWithoutExt}.${ext}`);
+      fs.writeFileSync(outputPath, buffer);
+      return `/uploads/ventas/${path.basename(folderPath)}/${fileNameWithoutExt}.${ext}`;
+    }
+
+    if (mimeType.startsWith('video/')) {
+      const ext = mimeType.includes('webm') ? 'webm' : mimeType.split('/')[1]?.replace(/[^a-z0-9]/gi, '') || 'mp4';
+      const outputPath = path.join(folderPath, `${fileNameWithoutExt}.${ext}`);
+      fs.writeFileSync(outputPath, buffer);
+      return `/uploads/ventas/${path.basename(folderPath)}/${fileNameWithoutExt}.${ext}`;
+    }
+
+    if (!mimeType.startsWith('image/')) {
+      const ext = mimeType.split('/')[1]?.replace(/[^a-z0-9]/gi, '') || 'bin';
+      const outputPath = path.join(folderPath, `${fileNameWithoutExt}.${ext}`);
+      fs.writeFileSync(outputPath, buffer);
+      return `/uploads/ventas/${path.basename(folderPath)}/${fileNameWithoutExt}.${ext}`;
     }
 
     // Si es imagen, comprimir a progressive JPG para web móvil rápida
@@ -86,7 +108,19 @@ export async function processVentaFiles(
   body: any
 ): Promise<ProcessedFilesResult> {
   const safeFolio = (folio || 'SF_' + Date.now()).replace(/[^a-zA-Z0-9-_]/g, '');
-  const folderPath = path.join(UPLOADS_DIR, 'ventas', safeFolio);
+  const clientName = [
+    body.nombres,
+    body.apellido_paterno,
+    body.apellido_materno,
+    body.apellidos,
+  ].filter(Boolean).join(' ').trim();
+  const safeClient = (clientName || 'Cliente_sin_nombre')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-zA-Z0-9-_ ]/g, '')
+    .replace(/\s+/g, '_')
+    .slice(0, 80);
+  const folderPath = path.join(UPLOADS_DIR, 'ventas', `${safeClient}_${safeFolio}`);
 
   if (!fs.existsSync(folderPath)) {
     fs.mkdirSync(folderPath, { recursive: true });
@@ -99,41 +133,58 @@ export async function processVentaFiles(
     formMetadata = {};
   }
 
-  // 1. Guardar PDF del Contrato firmado
-  const contratoUrl = await saveBase64File(body.contrato_pdf || formMetadata.contratoPdf, folderPath, 'contrato');
+  const fileMappings = [
+    ['ine_frente_pdf', 'ine-frente', body.ine_frente_pdf || formMetadata.ineFrente],
+    ['ine_reverso_pdf', 'ine-reverso', body.ine_reverso_pdf || formMetadata.ineReverso],
+    ['curp_pdf', 'curp', body.curp_pdf || formMetadata.curpDoc],
+    ['comprobante_pdf', 'comprobante-domicilio', body.comprobante_pdf || formMetadata.comprobanteDomicilio],
+    ['autorizacion_pdf', 'autorizacion', body.autorizacion_pdf || formMetadata.autorizacion],
+    ['contrato_pdf', 'formato-app-firmado', body.contrato_pdf || formMetadata.contratoPdf],
+    ['captura_siac_pdf', 'captura-folio-siac', body.captura_siac_pdf || formMetadata.capturaSiac],
+    ['anexo_portabilidad_frente_pdf', 'anexo-portabilidad-frente', body.anexo_portabilidad_frente_pdf || formMetadata.anexoPortabilidadFrente],
+    ['anexo_portabilidad_atras_pdf', 'anexo-portabilidad-atras', body.anexo_portabilidad_atras_pdf || formMetadata.anexoPortabilidadAtras],
+    ['audio_llamada', 'audio-llamada', body.audio_llamada || formMetadata.audioLlamada],
+    ['video_firma', 'video-firma', body.video_firma || formMetadata.videoFirma],
+  ] as const;
 
-  // 2. Guardar INE Frente
-  const ineFrenteUrl = await saveBase64File(formMetadata.ineFrente, folderPath, 'ine-frente');
-  
-  // 3. Guardar INE Reverso
-  const ineReversoUrl = await saveBase64File(formMetadata.ineReverso, folderPath, 'ine-reverso');
-
-  // 4. Guardar CURP
-  const curpUrl = await saveBase64File(formMetadata.curpDoc, folderPath, 'curp');
-
-  // 5. Guardar Comprobante
-  const comprobanteUrl = await saveBase64File(formMetadata.comprobanteDomicilio, folderPath, 'comprobante');
+  const processed: Record<string, string | null> = {};
+  for (const [field, fileName, source] of fileMappings) {
+    processed[field] = source ? await saveBase64File(source, folderPath, fileName) : null;
+  }
 
   // ELIMINAR los pesados base64 para que no hinchen la DB SQLite
   delete formMetadata.ineFrente;
   delete formMetadata.ineReverso;
   delete formMetadata.curpDoc;
   delete formMetadata.comprobanteDomicilio;
+  delete formMetadata.autorizacion;
   delete formMetadata.contratoPdf;
+  delete formMetadata.capturaSiac;
+  delete formMetadata.anexoPortabilidadFrente;
+  delete formMetadata.anexoPortabilidadAtras;
+  delete formMetadata.audioLlamada;
+  delete formMetadata.videoFirma;
 
   // Agregar las rutas URLs en los metadatos para futura compatibilidad frontend
-  if (ineFrenteUrl) formMetadata.ineFrenteUrl = ineFrenteUrl;
-  if (ineReversoUrl) formMetadata.ineReversoUrl = ineReversoUrl;
-  if (curpUrl) formMetadata.curpUrl = curpUrl;
-  if (comprobanteUrl) formMetadata.comprobanteUrl = comprobanteUrl;
-  if (contratoUrl) formMetadata.contratoUrl = contratoUrl;
+  if (processed.ine_frente_pdf) formMetadata.ineFrenteUrl = processed.ine_frente_pdf;
+  if (processed.ine_reverso_pdf) formMetadata.ineReversoUrl = processed.ine_reverso_pdf;
+  if (processed.curp_pdf) formMetadata.curpUrl = processed.curp_pdf;
+  if (processed.comprobante_pdf) formMetadata.comprobanteUrl = processed.comprobante_pdf;
+  if (processed.autorizacion_pdf) formMetadata.autorizacionUrl = processed.autorizacion_pdf;
+  if (processed.contrato_pdf) formMetadata.contratoUrl = processed.contrato_pdf;
+  if (processed.captura_siac_pdf) formMetadata.capturaSiacUrl = processed.captura_siac_pdf;
+  if (processed.anexo_portabilidad_frente_pdf) formMetadata.anexoPortabilidadFrenteUrl = processed.anexo_portabilidad_frente_pdf;
+  if (processed.anexo_portabilidad_atras_pdf) formMetadata.anexoPortabilidadAtrasUrl = processed.anexo_portabilidad_atras_pdf;
+  if (processed.audio_llamada) formMetadata.audioLlamadaUrl = processed.audio_llamada;
+  if (processed.video_firma) formMetadata.videoFirmaUrl = processed.video_firma;
 
-  const ineUrls = [ineFrenteUrl, ineReversoUrl].filter(Boolean).join(',');
+  const ineUrls = [processed.ine_frente_pdf, processed.ine_reverso_pdf].filter(Boolean).join(',');
 
   return {
+    ...processed,
     ine_pdf: ineUrls || null,
-    comprobante_pdf: comprobanteUrl || null,
-    contrato_pdf: contratoUrl || null,
+    comprobante_pdf: processed.comprobante_pdf || null,
+    contrato_pdf: processed.contrato_pdf || null,
     cleanedMetadata: JSON.stringify(formMetadata)
   };
 }

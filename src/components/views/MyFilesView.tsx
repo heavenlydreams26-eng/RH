@@ -18,6 +18,7 @@ interface DocumentDef {
   id: keyof Sale;
   name: string;
   type: DocType;
+  hint?: string;
   optional?: boolean;
   showIf?: (s: Sale) => boolean;
 }
@@ -36,9 +37,19 @@ interface Sale {
   fecha_solicitud?: string;
   tipo_cliente?: string;
   ine_pdf?: string;
+  ine_frente_pdf?: string;
+  ine_reverso_pdf?: string;
+  curp_pdf?: string;
   comprobante_pdf?: string;
+  autorizacion_pdf?: string;
   contrato_pdf?: string;
+  captura_siac_pdf?: string;
+  anexo_portabilidad_frente_pdf?: string;
+  anexo_portabilidad_atras_pdf?: string;
+  audio_llamada?: string;
+  video_firma?: string;
   metadata?: string;
+  doc_validations?: string;
   docValidations?: Record<string, DocValidation>;
 }
 
@@ -61,9 +72,17 @@ interface Step {
 // DOC CATALOG
 // ──────────────────────────────────────────────
 const DOC_DEFS: DocumentDef[] = [
-  { id: 'ine_pdf', name: 'INE / Identificación', type: 'image' },
-  { id: 'comprobante_pdf', name: 'Comprobante de domicilio', type: 'image' },
-  { id: 'contrato_pdf', name: 'Contrato firmado (PDF)', type: 'pdf' },
+  { id: 'ine_frente_pdf', name: 'INE enfrente', type: 'image', hint: 'Foto frontal de la credencial.' },
+  { id: 'ine_reverso_pdf', name: 'INE parte trasera', type: 'image', hint: 'Reverso con QR/códigos.', optional: true },
+  { id: 'curp_pdf', name: 'CURP', type: 'image', hint: 'Constancia CURP oficial.', optional: true },
+  { id: 'comprobante_pdf', name: 'Comprobante de domicilio', type: 'image', hint: 'CFE, Izzi, Totalplay u otro recibo válido.', optional: true },
+  { id: 'autorizacion_pdf', name: 'Autorización', type: 'pdf', hint: 'Autorización firmada si no hay comprobante.', optional: true },
+  { id: 'contrato_pdf', name: 'Formato generado firmado', type: 'pdf', hint: 'Contrato/formato que genera la app con firma.' },
+  { id: 'captura_siac_pdf', name: 'Captura del folio SIAC', type: 'image', hint: 'Pantalla con folio SIAC y servicio solicitado.' },
+  { id: 'anexo_portabilidad_frente_pdf', name: 'Anexo de portabilidad enfrente', type: 'image', hint: 'Página frontal del anexo Telmex.', showIf: s => isPortabilitySale(s) },
+  { id: 'anexo_portabilidad_atras_pdf', name: 'Anexo de portabilidad atrás', type: 'image', hint: 'Página posterior con notas/firma.', showIf: s => isPortabilitySale(s) },
+  { id: 'audio_llamada', name: 'Audio de la llamada', type: 'audio', hint: 'Grabación de consentimiento.' },
+  { id: 'video_firma', name: 'Video firma', type: 'video', hint: 'Video donde el cliente acepta y firma.' },
 ];
 
 const MONTH_LABELS = [
@@ -111,8 +130,76 @@ function getDocsForSale(s: Sale): DocumentDef[] {
   return DOC_DEFS.filter(d => !d.showIf || d.showIf(s));
 }
 
+function isPortabilitySale(s: Sale): boolean {
+  return (s.tipo_cliente || '').toLowerCase().includes('port') || Boolean(readSaleMetadata(s).numeroAPortar);
+}
+
+function readSaleMetadata(s: Sale): Record<string, any> {
+  if (!s.metadata) return {};
+  try { return typeof s.metadata === 'string' ? JSON.parse(s.metadata) : s.metadata; } catch { return {}; }
+}
+
+function getDocValue(s: Sale, docId: keyof Sale): string | undefined {
+  const direct = s[docId];
+  if (typeof direct === 'string' && direct.trim()) return direct;
+  const metadata = readSaleMetadata(s);
+  const fallbacks: Partial<Record<keyof Sale, string[]>> = {
+    ine_frente_pdf: ['ineFrenteUrl'],
+    ine_reverso_pdf: ['ineReversoUrl'],
+    curp_pdf: ['curpUrl'],
+    comprobante_pdf: ['comprobanteUrl'],
+    autorizacion_pdf: ['autorizacionUrl'],
+    contrato_pdf: ['contratoUrl'],
+    captura_siac_pdf: ['capturaSiacUrl'],
+    anexo_portabilidad_frente_pdf: ['anexoPortabilidadFrenteUrl'],
+    anexo_portabilidad_atras_pdf: ['anexoPortabilidadAtrasUrl'],
+    audio_llamada: ['audioLlamadaUrl'],
+    video_firma: ['videoFirmaUrl'],
+  };
+  for (const key of fallbacks[docId] || []) {
+    if (metadata[key]) return metadata[key];
+  }
+  if (docId === 'ine_frente_pdf' && s.ine_pdf) return s.ine_pdf.split(',')[0];
+  if (docId === 'ine_reverso_pdf' && s.ine_pdf) return s.ine_pdf.split(',')[1];
+  return undefined;
+}
+
+function getDocValidations(s: Sale): Record<string, DocValidation> {
+  if (s.docValidations) return s.docValidations;
+  if (!s.doc_validations) return {};
+  try { return JSON.parse(s.doc_validations); } catch { return {}; }
+}
+
 function getMissingDocs(s: Sale): DocumentDef[] {
-  return getDocsForSale(s).filter(d => !d.optional && !s[d.id]);
+  const docs = getDocsForSale(s);
+  const missing: DocumentDef[] = [];
+  const byId = (id: keyof Sale) => docs.find(d => d.id === id);
+  const has = (id: keyof Sale) => Boolean(getDocValue(s, id));
+
+  const hasCompleteIne = has('ine_frente_pdf') && has('ine_reverso_pdf');
+  const hasCurp = has('curp_pdf');
+  if (!hasCompleteIne && !hasCurp) {
+    const doc = byId('ine_frente_pdf') || byId('curp_pdf');
+    if (doc) missing.push({ ...doc, name: 'INE frente y reverso o CURP' });
+  }
+
+  if (!has('comprobante_pdf') && !has('autorizacion_pdf')) {
+    const doc = byId('comprobante_pdf') || byId('autorizacion_pdf');
+    if (doc) missing.push({ ...doc, name: 'Comprobante de domicilio CFE/Izzi/Totalplay o autorización' });
+  }
+
+  for (const id of ['contrato_pdf', 'captura_siac_pdf', 'audio_llamada', 'video_firma'] as (keyof Sale)[]) {
+    const doc = byId(id);
+    if (doc && !has(id)) missing.push(doc);
+  }
+
+  if (isPortabilitySale(s)) {
+    for (const id of ['anexo_portabilidad_frente_pdf', 'anexo_portabilidad_atras_pdf'] as (keyof Sale)[]) {
+      const doc = byId(id);
+      if (doc && !has(id)) missing.push(doc);
+    }
+  }
+  return missing;
 }
 
 function isComplete(s: Sale): boolean {
@@ -228,25 +315,37 @@ async function uploadFileToDrive(token: string, fileName: string, fileUrl: strin
 // ──────────────────────────────────────────────
 // AI MANIPULATION HEURISTIC
 // ──────────────────────────────────────────────
-async function analyzeManipulation(file: File, base64: string, type: DocType): Promise<DocValidation> {
+function expectedOcrType(docId: string): 'ine' | 'curp' | 'comprobante' | 'siac' | null {
+  if (docId === 'ine_frente_pdf' || docId === 'ine_reverso_pdf') return 'ine';
+  if (docId === 'curp_pdf') return 'curp';
+  if (docId === 'comprobante_pdf') return 'comprobante';
+  if (docId === 'captura_siac_pdf') return 'siac';
+  return null;
+}
+
+async function analyzeManipulation(file: File, base64: string, type: DocType, docId: string): Promise<DocValidation> {
   const baseValidation: DocValidation = { isManipulated: false, confidence: 0, checkedAt: new Date().toISOString() };
 
   if (file.size < 5_000) return { ...baseValidation, isManipulated: true, confidence: 0.92, reason: 'El archivo es demasiado pequeño para ser un documento original.' };
   if (file.size > 50_000_000) return { ...baseValidation, isManipulated: true, confidence: 0.7, reason: 'El archivo supera el tamaño esperado.' };
 
   if (type === 'image') {
+    const ocrType = expectedOcrType(docId);
+    if (!ocrType) {
+      return { ...baseValidation, isManipulated: false, confidence: 0.55, reason: 'Validación visual básica. Documento guardado para revisión del agente.' };
+    }
     try {
-      const ocr = await aiAgent.analyzeDocument([base64], 'ine');
-      if (!ocr || Object.keys(ocr).length === 0) return { ...baseValidation, isManipulated: true, confidence: 0.6, reason: 'La IA no detectó texto legible.' };
+      const ocr = await aiAgent.analyzeDocument([base64], ocrType);
+      if (!ocr || Object.keys(ocr).length === 0) return { ...baseValidation, isManipulated: true, confidence: 0.6, reason: `La IA no detectó datos legibles de ${ocrType.toUpperCase()}.` };
       const fieldCount = Object.values(ocr).filter(v => (v || '').toString().trim().length > 1).length;
-      if (fieldCount < 1) return { ...baseValidation, isManipulated: true, confidence: 0.55, reason: 'Texto insuficiente.' };
+      if (fieldCount < 1) return { ...baseValidation, isManipulated: true, confidence: 0.55, reason: 'Texto insuficiente para este tipo de documento.' };
       return { ...baseValidation, isManipulated: false, confidence: Math.min(0.5 + fieldCount * 0.1, 0.95) };
     } catch {
       return { ...baseValidation, isManipulated: false, confidence: 0.4, reason: 'Verificación IA no disponible.' };
     }
   }
 
-  return { ...baseValidation, isManipulated: false, confidence: 0.5 };
+  return { ...baseValidation, isManipulated: false, confidence: type === 'pdf' ? 0.5 : 0.55, reason: 'Archivo multimedia guardado para revisión del agente.' };
 }
 
 // ──────────────────────────────────────────────
@@ -341,9 +440,10 @@ export default function MyFilesView({ onBack }: { onBack: () => void }) {
       for (const sale of salesToExport) {
         const saleFolder = await createDriveFolder(token, folderName(sale), rootFolderId);
         const uploads: Promise<void>[] = [];
-        if (sale.ine_pdf) uploads.push(uploadFileToDrive(token, 'INE.jpg', sale.ine_pdf, saleFolder));
-        if (sale.comprobante_pdf) uploads.push(uploadFileToDrive(token, 'Comprobante.jpg', sale.comprobante_pdf, saleFolder));
-        if (sale.contrato_pdf) uploads.push(uploadFileToDrive(token, 'Contrato.pdf', sale.contrato_pdf, saleFolder));
+        for (const doc of getDocsForSale(sale)) {
+          const url = getDocValue(sale, doc.id);
+          if (url) uploads.push(uploadFileToDrive(token, doc.name, url, saleFolder));
+        }
         await Promise.allSettled(uploads);
         exported++;
       }
@@ -396,7 +496,9 @@ export default function MyFilesView({ onBack }: { onBack: () => void }) {
         r.onloadend = () => res(r.result as string);
         r.readAsDataURL(file);
       });
-      const validation = await analyzeManipulation(file, base64, target.type);
+      const validation = await analyzeManipulation(file, base64, target.type, target.docId);
+      const sale = sales.find(s => s.id === target.saleId);
+      const docValidations = { ...getDocValidations(sale || {} as Sale), [target.docId]: validation };
       if (validation.isManipulated) {
         toast.error(`Documento rechazado: ${validation.reason || 'Posible manipulación detectada.'}`);
         setUploadError(`⚠️ IA detectó posible alteración: ${validation.reason || 'documento sospechoso.'}`);
@@ -406,7 +508,7 @@ export default function MyFilesView({ onBack }: { onBack: () => void }) {
       const updateRes = await fetch(`/api/ventas/${target.saleId}`, {
         method: 'PATCH',
         headers: authHeaders(),
-        body: JSON.stringify({ [target.docId]: base64 }),
+        body: JSON.stringify({ [target.docId]: base64, doc_validations: JSON.stringify(docValidations) }),
       });
       if (!updateRes.ok) throw new Error('Error al subir el archivo al servidor.');
       toast.success('Documento cargado y validado por la IA.');
@@ -632,6 +734,7 @@ export default function MyFilesView({ onBack }: { onBack: () => void }) {
     const docs = getDocsForSale(sale);
     const missing = getMissingDocs(sale);
     const complete = isComplete(sale);
+    const validations = getDocValidations(sale);
     const promoter = users[sale.asesor_id || ''] || {};
     const promoterName = promoter.displayName || promoter.nombre || 'Sin asignar';
     const promoterPhone = promoter.telefono || '—';
@@ -693,8 +796,8 @@ export default function MyFilesView({ onBack }: { onBack: () => void }) {
           <h3 className="text-lg font-bold text-white mb-3">Documentos del expediente</h3>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {docs.map(doc => (
-              <DocCard key={doc.id} doc={doc} uploaded={Boolean(sale[doc.id])} analyzing={analyzingDocId === doc.id}
-                validation={sale.docValidations?.[doc.id]} onUpload={() => triggerUpload(sale.id!, doc.id as string, doc.type)} />
+              <DocCard key={doc.id} doc={doc} fileUrl={getDocValue(sale, doc.id)} uploaded={Boolean(getDocValue(sale, doc.id))} analyzing={analyzingDocId === doc.id}
+                validation={validations[doc.id]} onUpload={() => triggerUpload(sale.id!, doc.id as string, doc.type)} />
             ))}
           </div>
         </div>
@@ -740,7 +843,7 @@ function SaleCard({ sale, promoterName, onClick, onExportDrive, gdriveSyncing }:
   onClick: () => void; onExportDrive?: () => void; gdriveSyncing?: boolean;
 }) {
   const docs = getDocsForSale(sale);
-  const uploaded = docs.filter(d => Boolean(sale[d.id])).length;
+  const uploaded = docs.filter(d => Boolean(getDocValue(sale, d.id))).length;
   const total = docs.length;
   const progress = total ? Math.round((uploaded / total) * 100) : 0;
   const complete = isComplete(sale);
@@ -781,8 +884,8 @@ function SaleCard({ sale, promoterName, onClick, onExportDrive, gdriveSyncing }:
   );
 }
 
-function DocCard({ doc, uploaded, analyzing, validation, onUpload }: {
-  key?: React.Key | null; doc: DocumentDef; uploaded: boolean; analyzing: boolean;
+function DocCard({ doc, fileUrl, uploaded, analyzing, validation, onUpload }: {
+  key?: React.Key | null; doc: DocumentDef; fileUrl?: string; uploaded: boolean; analyzing: boolean;
   validation?: DocValidation; onUpload: () => void;
 }) {
   const getIcon = () => {
@@ -802,6 +905,7 @@ function DocCard({ doc, uploaded, analyzing, validation, onUpload }: {
             {doc.name}
             {doc.optional && <span className="text-[10px] uppercase font-bold text-slate-500 bg-slate-800 px-1.5 py-0.5 rounded">Opcional</span>}
           </h4>
+          {doc.hint && <p className="text-[11px] text-slate-500 mt-0.5 truncate">{doc.hint}</p>}
           <div className="flex items-center gap-1.5 mt-1 flex-wrap">
             {uploaded ? (
               <span className="text-[11px] text-slate-400 flex items-center gap-1">
@@ -843,9 +947,9 @@ function DocCard({ doc, uploaded, analyzing, validation, onUpload }: {
           )}
         </button>
       ) : (
-        <button className="flex items-center justify-center w-8 h-8 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg text-slate-400 transition-colors">
+        <a href={fileUrl} target="_blank" rel="noreferrer" className="flex items-center justify-center w-8 h-8 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg text-slate-400 transition-colors" title="Abrir documento">
           <Download className="w-4 h-4" />
-        </button>
+        </a>
       )}
     </div>
   );
